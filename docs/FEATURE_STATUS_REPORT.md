@@ -1,0 +1,46 @@
+﻿# Feature status report
+
+| Module | Feature | Previous Status | Current Status | Testing Status | Remarks |
+| --- | --- | --- | --- | --- | --- |
+| Authentication | Register/login/logout | Completed | Partially Implemented | Backend and form widget tests passed | Live HBase login, expiry, and logout in browser untested; no revocation |
+| Roles | Hauler and listing permissions | Not Implemented | Partially Implemented | Backend authorization and navigation tests passed | Live role changes untested |
+| Products | Stored CRUD and search | Not Implemented | Partially Implemented | API and widget tests passed | Live HBase persistence and photos untested |
+| Buyer demands | Stored CRUD | Not Implemented | Partially Implemented | Shared API validation tested; browser flow untested | No expiration date |
+| Hauling | Stored CRUD and negotiable rate | Not Implemented | Partially Implemented | API validation tested; browser flow untested | No booking |
+| Price comparison | Farmer asking price summary | Not Implemented | Partially Implemented | Widget test passed | Exact product and unit only; no sack conversion |
+| Earnings | Two opportunity estimate | Not Implemented | Partially Implemented | Source analysis passed; calculation UI not directly tested | Excludes production costs |
+| Mapping | Approximate pins and straight-line distance | Not Implemented | Partially Implemented | Coordinate and widget tests passed | Tiles require internet; no geolocation or routes |
+| Verification | Text request, decision, badge | Not Implemented | Partially Implemented | API and admin dialog tests passed | No document review; text alone is weak evidence |
+| Reports | Listing complaint and decision | Not Implemented | Partially Implemented | API and dialog tests passed | No evidence upload |
+| Admin | Counts, account status, review queues | Partially Implemented | Partially Implemented | API and widget tests passed | No filters, exports, audit log |
+| Theme | Light/dark toggle | Not Implemented | Partially Implemented | Brightness widget test passed | Web persistence and full visual contrast not browser-tested |
+
+All current statuses reflect implementation scope and test limits. A successful web build does not establish live HBase persistence.
+
+
+## Redesign status — 2026-12-02
+
+| Area | Implemented in this update | Remaining limit |
+| --- | --- | --- |
+| Home and navigation | Responsive green sidebar, hero, role-specific quick actions, mobile bottom navigation | No notification center or collapsible desktop sidebar |
+| Market summaries | Live API counts for owned active listings, open demands, available hauling, and combined open opportunities | Combined opportunities are not a distance-based nearby count |
+| Recent activity | Live product, demand, and hauling sections with verification, price/quantity, location, date, and filtered View details navigation | No product photo storage or dedicated detail route |
+| Search and posting | Category chooser opens a filtered marketplace; farmer hero opens the existing create form | Search filters the fetched category list on the client |
+| Shared look | Central light/dark palette, reusable branded page header across marketplace, price, map, profile, admin; branded auth image | No custom font asset, advanced animations, or full browser contrast audit |
+| Data safety | No reference-image sample figures or fake marketplace records added | Live persistence still needs a browser session with real accounts |
+
+## Email verification status — 2026-12-03
+
+| Module | Implementation | Testing | Limit |
+| --- | --- | --- | --- |
+| Email ownership | HBase-persisted unverified/verified flag and UTC date, independent from admin identity review | Backend and Profile widget tests passed | Live Gmail receipt and code redemption passed for one authorized account |
+| OTP request/resend | Authenticated six-digit code through Gmail STARTTLS, 60-second cooldown | Mock SMTP template and failure tests; local HBase CAS probe passed | Dedicated Gmail account must be configured |
+| OTP verification | HMAC digest, five-minute expiry, five attempts, one-time conditional use | Correct, wrong, expired, resent, consumed, and cross-account tests passed | No multi-worker load test |
+| Abuse protection | HBase-backed per-account and per-IP counters, TTL tables | Counter and CAS tests passed | Reverse proxy must provide trustworthy client IP |
+| Profile experience | Separate email and identity status, OTP modal, resend countdown, light/dark support | Light/dark mobile and Profile widget tests passed | Desktop browser visual review outstanding |
+
+Registration and login remain available to unverified users. No email-change route exists; any future route must reset email verification and invalidate old OTP state.
+
+## Live Gmail status — 2026-12-03
+
+Gmail SMTP port 587, STARTTLS, and authentication passed with the existing private configuration. A real verification request from an authorized, initially unverified farmer test account returned 202 after SMTP acceptance; a duplicate was blocked with HTTP 429 and `retry_after`. The recipient supplied the newest inbox code locally; the live account verified successfully and remained verified after a fresh login. The HBase OTP and rate-limit tables exist with their intended TTLs, and Flask/HBase health passed after Flask was restarted to load SMTP settings. Automated coverage: 39 backend tests and 26 Flutter tests. The Profile verification action now has a green gradient and animated dialog states. No email-change flow or live browser end-to-end result is claimed.
