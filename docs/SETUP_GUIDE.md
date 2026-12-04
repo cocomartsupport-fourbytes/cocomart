@@ -14,17 +14,22 @@ create 'app_listings', 'data'
 create 'app_reports', 'data'
 create 'app_email_otps', {NAME => 'data', TTL => 300}
 create 'app_email_rate_limits', {NAME => 'data', TTL => 86400}
+create 'app_admin_audit', 'data'
 ```
 
-Existing `app_users` rows remain unchanged; older rows use defaults for new account, identity, and email verification status cells. The two email tables were created in the local development HBase instance on 2026-12-03, so do not run their `create` commands there again. Check their TTL values with `describe 'app_email_otps'` and `describe 'app_email_rate_limits'`. Do not recreate or drop an existing table. Check `http://127.0.0.1:8080/version` before launching Flask.
+Existing `app_users` rows remain unchanged; older rows use defaults for new account, identity, and email verification status cells. The email and audit tables already exist in the local development HBase instance. For another HBase instance, run `python migrate_admin_audit.py` from `backend` to create the audit table if absent. Do not recreate or drop existing tables. Check `http://127.0.0.1:8080/version` before launching Flask.
 
 ## Backend
 
-Create `backend/.env` from `backend/.env.example`. Replace the placeholder with a random `FLASK_SECRET_KEY` of at least 32 characters and set local `HBASE_REST_URL`; never commit the values. For email verification, configure `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM_NAME`, `SMTP_FROM_EMAIL`, and a separate `OTP_HMAC_SECRET` of at least 32 characters. Use a dedicated Gmail account with 2-Step Verification and an App Password, if available for that account; do not put these secrets in Flutter. See [EMAIL_VERIFICATION_IMPLEMENTATION_REPORT.md](EMAIL_VERIFICATION_IMPLEMENTATION_REPORT.md) for exact steps and limitations. From `backend`, run `python app.py`. The backend listens on `127.0.0.1:5000`. Check `/api/health` and `/api/health/hbase`. The latter checks all five required HBase tables.
+Create `backend/.env` from `backend/.env.example`. Replace the placeholder with a random `FLASK_SECRET_KEY` of at least 32 characters and set local `HBASE_REST_URL`; never commit the values. For email verification, configure `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM_NAME`, `SMTP_FROM_EMAIL`, and a separate `OTP_HMAC_SECRET` of at least 32 characters. Use a dedicated Gmail account with 2-Step Verification and an App Password, if available for that account; do not put these secrets in Flutter. See [EMAIL_VERIFICATION_IMPLEMENTATION_REPORT.md](EMAIL_VERIFICATION_IMPLEMENTATION_REPORT.md) for exact steps and limitations. From `backend`, run `python app.py`. The backend listens on `127.0.0.1:5000`. Check `/api/health` and `/api/health/hbase`. The latter checks all six required HBase tables.
 
 ## Frontend
 
-From the repository root, run `flutter pub get`, then `flutter run -d chrome --web-port 5150 --web-hostname localhost`. Open `http://localhost:5150`. Flask also accepts a random local port chosen by `flutter run`; for a deployed site, set `CORS_ORIGINS` to an explicit comma-separated list of allowed origins. The Flutter API address defaults to `http://localhost:5000` and may be changed with `--dart-define=API_BASE_URL=...`.
+From the repository root, run `flutter pub get`, then `flutter run -d chrome --web-port 5150 --web-hostname localhost --dart-define=API_BASE_URL=http://localhost:5000`. Open `http://localhost:5150`. The separate Flutter development server needs that explicit API URL. A built Web app served by Flask on port 5002 defaults to its own origin, including private Tailscale HTTPS. The Android emulator defaults to `http://10.0.2.2:5000`; override it with `--dart-define=API_BASE_URL=...` for other targets. See [TAILSCALE_REMOTE_ACCESS_SETUP_GUIDE.md](TAILSCALE_REMOTE_ACCESS_SETUP_GUIDE.md) for the stable remote setup.
+
+For a physical Android phone, set `FLASK_HOST=0.0.0.0` before starting `backend/app.py`, keep the phone and computer on the same trusted network, and use `--dart-define=API_BASE_URL=http://<computer-LAN-IP>:5000` with your actual backend port. `FLASK_PORT` changes the backend port. Local HTTP is enabled only for Android debug/profile builds; use HTTPS for a release build. Installing the APK does not start Flask or HBase.
+
+Android uses the shared Flask/HBase backend by default. For an optional standalone phone test with fresh, separate data, build with `flutter build apk --debug --dart-define=PHONE_OFFLINE=true`. That mode does not require Flask or HBase; see `docs/ANDROID_OFFLINE_TEST_GUIDE.md`.
 
 For the map, listing owners may enter a public approximate barangay center latitude and longitude. Both values are optional; the server rounds them to two decimal places. Map tiles come from `https://tile.openstreetmap.org` and require internet access. The web app displays attribution and a licence link. The tile service is best-effort and subject to the [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/); this setup is intended for a small demonstration, not large-scale traffic.
 

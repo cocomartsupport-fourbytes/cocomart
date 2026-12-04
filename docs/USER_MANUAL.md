@@ -28,3 +28,11 @@ Sign in with an administrator account to review registered accounts, pending ver
 
 Contact details entered on a listing are public to signed-in users; use a business contact when possible. Coordinates are rounded to two decimals but are supplied by users and may be wrong. Map tiles require internet access. There are no road routes, payments, or transaction guarantees. HBase must be running for account and listing data to persist.
 
+# Registration and email confirmation
+
+Enter an email inbox you can access and a strong password. The registration form checks the address format, and CocoMart reports if the address is already registered. Select **Send verification code**, then enter the six-digit code delivered to your inbox. The account is created only after the correct code is entered within five minutes. A correctly formatted address alone does not establish that the inbox exists. Existing accounts created before this registration change can still verify their email in **Profile → Account Security**.
+
+New passwords need 12–128 characters, including an uppercase letter, a lowercase letter, a number, and a symbol. Spaces are not accepted. The app and server both reject weaker passwords.
+
+In the standalone Android offline build, create a new account on the phone and use it without internet. Email confirmation is unavailable offline. Phone accounts and listings are stored only on that phone and do not appear in the web app. See `docs/ANDROID_OFFLINE_TEST_GUIDE.md`.
+

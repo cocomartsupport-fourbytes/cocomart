@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:copramart/core/theme/brand_page_header.dart';
 import 'package:copramart/core/theme/theme_controller.dart';
 import 'package:copramart/features/auth/services/auth_service.dart';
+import 'package:copramart/features/auth/utils/auth_validation.dart';
 import 'package:copramart/features/dashboard/widgets/email_verification_dialog.dart';
 
 class AccountPage extends StatefulWidget {
@@ -54,6 +55,76 @@ class _AccountPageState extends State<AccountPage> {
     }
   }
 
+  Future<void> changePassword() async {
+    final form = GlobalKey<FormState>();
+    var current = '';
+    var next = '';
+    final submitted = await showDialog<bool>(context: context, builder: (context) =>
+      AlertDialog(
+        title: const Text('Change password'),
+        content: SizedBox(width: 420, child: SingleChildScrollView(child: Form(
+          key: form,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextFormField(obscureText: true, decoration: const InputDecoration(labelText: 'Current password'),
+              validator: (value) => value == null || value.isEmpty ? 'Enter your current password.' : null,
+              onSaved: (value) => current = value ?? ''),
+            const SizedBox(height: 12),
+            TextFormField(obscureText: true, decoration: const InputDecoration(labelText: 'New strong password'),
+              validator: validateRegistrationPassword, onSaved: (value) => next = value ?? ''),
+          ],
+        )))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () {
+            if (form.currentState!.validate()) {
+              form.currentState!.save();
+              Navigator.pop(context, true);
+            }
+          }, child: const Text('Save password')),
+        ],
+      ));
+    if (submitted != true) {
+      return;
+    }
+    try {
+      await widget.auth.changePassword(current, next);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Password changed. Other sessions must log in again.')));
+      }
+    } on AuthException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    }
+  }
+
+  Future<void> editName() async {
+    var name = widget.auth.currentUser?.name ?? '';
+    final form = GlobalKey<FormState>();
+    final submitted = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      title: const Text('Edit profile name'),
+      content: Form(key: form, child: TextFormField(initialValue: name,
+        decoration: const InputDecoration(labelText: 'Full name'),
+        maxLength: 100,
+        onChanged: (value) => name = value.trim(),
+        validator: (value) => value == null || value.trim().isEmpty ? 'Enter your name.' : null)),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () {
+          if (form.currentState!.validate()) Navigator.pop(context, true);
+        }, child: const Text('Save')),
+      ],
+    ));
+    if (submitted != true) return;
+    try {
+      await widget.auth.updateName(name);
+      if (mounted) setState(() {});
+    } on AuthException catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error.message)));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = widget.auth.currentUser;
@@ -65,7 +136,9 @@ class _AccountPageState extends State<AccountPage> {
           const BrandPageHeader(title: 'Your account', subtitle: 'Manage your profile, verification request, and submitted reports.', icon: Icons.person_outline),
           const SizedBox(height: 20),
           Card(child: Column(children: [
-            ListTile(leading: const Icon(Icons.person_outline), title: const Text('Name'), subtitle: Text(user?.name ?? 'Unavailable')),
+            ListTile(leading: const Icon(Icons.person_outline), title: const Text('Name'),
+              subtitle: Text(user?.name ?? 'Unavailable'),
+              trailing: IconButton(onPressed: editName, tooltip: 'Edit name', icon: const Icon(Icons.edit_outlined))),
             const Divider(height: 1),
             ListTile(leading: const Icon(Icons.badge_outlined), title: const Text('Account type'), subtitle: Text(switch (user?.role) {
               'buyer' => 'Buyer', 'hauler' => 'Hauling provider', 'admin' => 'Administrator', _ => 'Farmer',
@@ -85,12 +158,18 @@ class _AccountPageState extends State<AccountPage> {
               Row(children: [Icon(user?.emailVerified == true ? Icons.verified_rounded : Icons.info_outline,
                   color: user?.emailVerified == true ? const Color(0xFF22C55E) : const Color(0xFFFFB74D)),
                 const SizedBox(width: 8),
-                Text(user?.emailVerified == true ? 'Email Verified' : 'Email not verified',
+                Text(user?.emailVerified == true ? 'Email Verified' :
+                  user?.emailVerified == false ? 'Email not verified' : 'Email status unknown',
                   style: const TextStyle(fontWeight: FontWeight.w800))]),
               if (user?.emailVerified == true && user!.emailVerifiedAt.isNotEmpty)
                 Padding(padding: const EdgeInsets.only(top: 6),
                   child: Text('Verified on ${user.emailVerifiedAt.split('T').first}')),
-              if (user?.emailVerified != true) Padding(
+              if (AuthService.isOffline && user?.emailVerified != true)
+                const Padding(
+                  padding: EdgeInsets.only(top: 12),
+                  child: Text('Email confirmation needs internet. This phone stores its own local test data.'),
+                ),
+              if (!AuthService.isOffline && user?.emailVerified != true) Padding(
                 padding: const EdgeInsets.only(top: 16),
                 child: DecoratedBox(
                   decoration: BoxDecoration(
@@ -111,6 +190,9 @@ class _AccountPageState extends State<AccountPage> {
                 ),
               ),
             ]))),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(onPressed: changePassword,
+            icon: const Icon(Icons.lock_reset_outlined), label: const Text('Change password')),
           const SizedBox(height: 20),
           Text('Identity or business verification', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 10),

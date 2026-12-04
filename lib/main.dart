@@ -11,7 +11,12 @@ import 'package:copramart/features/marketplace/screens/locations_page.dart';
 import 'package:copramart/features/marketplace/screens/live_listings_page.dart';
 import 'package:copramart/features/marketplace/screens/price_tools_page.dart';
 
-void main() => runApp(const MyApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await initializeTheme();
+  await auth.restoreSession();
+  runApp(const MyApp());
+}
 
 final auth = AuthService();
 final navigatorKey = GlobalKey<NavigatorState>();
@@ -27,10 +32,15 @@ class MyApp extends StatelessWidget {
     theme: buildAppTheme(),
     darkTheme: buildDarkTheme(),
     themeMode: mode,
-    initialRoute: '/login',
+    initialRoute: auth.isAuthenticated
+        ? auth.currentUser?.role == 'admin' ? '/admin' : '/home'
+        : '/login',
     onGenerateRoute: (settings) {
       final Widget page = switch (settings.name) {
         '/register' => RegisterPage(auth: auth),
+        '/offline-admin' => AuthService.isOffline
+            ? RegisterPage(auth: auth, offlineAdminSetup: true)
+            : LoginPage(auth: auth),
         '/home' =>
           auth.isAuthenticated ? HomePage(auth: auth) : LoginPage(auth: auth),
         '/farmers' => auth.isAuthenticated ? LiveListingsPage(auth: auth, type: 'product',

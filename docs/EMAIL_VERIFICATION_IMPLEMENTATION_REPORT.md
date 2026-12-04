@@ -4,7 +4,7 @@ Date: 2026-12-03
 
 ## Purpose and workflow
 
-Email verification confirms control of the registered inbox. It is separate from administrator review of identity or business activity. Registration and login remain available before email verification. In Profile > Account security, the user requests a code, receives a six-digit email, enters it, and sees the persisted verified status and date after the backend validates it. Logging in again reads the status from HBase.
+Email verification confirms control of the inbox. It is separate from administrator review of identity or business activity. New online registrations receive a six-digit code before the account is created. The pending registration is stored in the short-lived HBase OTP table; only a correct, unexpired code creates a verified account. Existing unverified accounts can still use Profile > Account security to confirm their email. Logging in again reads the status from HBase.
 
 ## Technology and configuration
 
@@ -28,7 +28,7 @@ At initial implementation, the local `.env` did not contain SMTP settings or `OT
 
 ## HBase schema and migration
 
-Existing `app_users` uses the `account` family. New registrations write `account:email_verified=false` and `account:email_verified_at=`. Older rows without those cells read as unverified; no destructive migration is required. Successful verification writes `true` and a UTC ISO timestamp to those cells.
+Existing `app_users` uses the `account` family. A new online registration writes no user row until the emailed code is redeemed, then writes `account:email_verified=true` and a UTC ISO timestamp. Older rows without those cells read as unverified; no destructive migration is required. Successful Profile verification of an existing account writes the same status and timestamp.
 
 Temporary code state is stored in `app_email_otps` with a `data` family and 300-second TTL. It contains a keyed HMAC digest, nonce, bound email, issue/expiry time, attempt count, state, and compare-and-put revision. The six-digit code itself is never stored. Rate counters live in `app_email_rate_limits` with a `data` family and 86,400-second TTL. Row keys for rates are HMAC-derived, so raw IP addresses are not stored. The application checks expiry even before HBase TTL cleanup. On success, expiration, fifth failed attempt, or failed delivery, it clears the digest.
 

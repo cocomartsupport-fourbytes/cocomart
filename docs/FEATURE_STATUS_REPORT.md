@@ -39,8 +39,24 @@ All current statuses reflect implementation scope and test limits. A successful 
 | Abuse protection | HBase-backed per-account and per-IP counters, TTL tables | Counter and CAS tests passed | Reverse proxy must provide trustworthy client IP |
 | Profile experience | Separate email and identity status, OTP modal, resend countdown, light/dark support | Light/dark mobile and Profile widget tests passed | Desktop browser visual review outstanding |
 
-Registration and login remain available to unverified users. No email-change route exists; any future route must reset email verification and invalidate old OTP state.
+Existing unverified users can still log in and verify in Profile. New online users must confirm the emailed code before an account is created. No email-change route exists; any future route must reset email verification and invalidate old OTP state.
+
+## Registration safeguards — 2026-12-03
+
+The online registration form reports valid address syntax, rejects duplicate addresses, and sends a six-digit code. Flask creates a new account only after code confirmation; a pending challenge alone cannot sign in. New passwords must be 12–128 characters and contain uppercase, lowercase, a number, and a symbol, with no spaces. The rule is enforced in Flutter, Flask, and local Android registration; existing accounts can still log in with their current passwords. Offline phone registration cannot verify email because it has no SMTP connection.
+
+## Standalone Android test — 2026-12-03
+
+Android now defaults to the shared Flask/HBase backend, the same source of data used by Flutter Web. The optional `PHONE_OFFLINE=true` build uses a fresh on-device SQLite database for standalone testing. Local farmer, buyer, and hauler accounts, listings, reports, and device administrator review stay on that phone and do not sync to Web. Passwords in this optional mode use salted PBKDF2 hashes; Gmail email verification requires internet and is disabled there. Public registration excludes admin in both modes. See the administrator testing report for current test results. No physical phone was connected for installation testing.
 
 ## Live Gmail status — 2026-12-03
 
 Gmail SMTP port 587, STARTTLS, and authentication passed with the existing private configuration. A real verification request from an authorized, initially unverified farmer test account returned 202 after SMTP acceptance; a duplicate was blocked with HTTP 429 and `retry_after`. The recipient supplied the newest inbox code locally; the live account verified successfully and remained verified after a fresh login. The HBase OTP and rate-limit tables exist with their intended TTLs, and Flask/HBase health passed after Flask was restarted to load SMTP settings. Automated coverage: 39 backend tests and 26 Flutter tests. The Profile verification action now has a green gradient and animated dialog states. No email-change flow or live browser end-to-end result is claimed.
+
+## Administrator follow-up (2026-12-04)
+
+The shared online Android and Web admin builds now use refreshed Flask processes. Live current-code totals were 5 registered users including 2 administrators, 5 active, 2 email verified, and 4 undated legacy accounts. The desktop admin area has a collapsible sidebar, sortable/paginated user table, and dedicated marketplace/monitoring screens; phones keep five primary destinations and open secondary screens from More. No phone or browser end-to-end acceptance test was performed. Consult ADMIN_FEATURE_STATUS_REPORT.md for current limits.
+
+## Private Tailscale access — 2026-12-04
+
+Code and startup tooling for private HTTPS Web and Android access are implemented. A local Waitress service on port 5002 serves the built Web app and API, and Tailscale Serve proxies it over HTTPS. Host-side requests to the private URL passed; access from a second device or phone on mobile data remains untested. HBase stays in WSL behind Flask. See [TAILSCALE_REMOTE_ACCESS_SETUP_GUIDE.md](TAILSCALE_REMOTE_ACCESS_SETUP_GUIDE.md).

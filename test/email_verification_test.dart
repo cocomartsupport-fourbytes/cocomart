@@ -5,6 +5,7 @@ import 'package:copramart/features/auth/services/auth_service.dart';
 import 'package:copramart/features/dashboard/widgets/email_verification_dialog.dart';
 import 'package:copramart/features/dashboard/screens/account_page.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _EmailAuth extends AuthService {
@@ -100,6 +101,8 @@ void main() {
   }
 
   testWidgets('profile keeps email and identity verification separate', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
     final auth = _EmailAuth();
     await tester.pumpWidget(MaterialApp(theme: buildAppTheme(),
       home: AccountPage(auth: auth, onLogout: () {})));
@@ -119,6 +122,9 @@ void main() {
     expect(find.text('Email Verified'), findsOneWidget);
     expect(find.text('Identity or business verification'), findsOneWidget);
     expect(tester.takeException(), isNull);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 }
 

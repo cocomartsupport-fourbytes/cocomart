@@ -71,3 +71,11 @@ The password field uses the Done action. A widget test checks that an invalid fo
 | Flutter widget suite, analysis, web build | 26 passed; no issues; built | Browser visual check pending |
 
 Wrong/expired codes, resend invalidation, five attempts, SMTP failures, and cross-account rejection are covered by backend unit tests; authentication and network failure paths now have distinct safe-error tests. Live incorrect-code rejection (400), expired-code rejection (410), resend acceptance (202), duplicate cooldown (429), received-code redemption (200), consumed-code rejection (409), and verified status after a fresh login passed. Maximum attempts and previous-code invalidation remain unit-tested only; the Profile UI was not exercised in a live browser. The first live request returned 503 because Flask had not reloaded `.env`; restarting the existing process resolved it.
+
+## Administrator bug-fix regression (2026-12-04)
+
+51 Flask tests and 33 Flutter tests passed. Dart analysis found no issues; Flutter Web and shared-backend Android debug builds succeeded. Read-only live HBase and route checks found 5 users, 5 active accounts, 2 verified emails, 4 undated legacy accounts, 0 listings, and 0 complaints. Both backend ports returned 200 for HBase health and 401 for protected admin routes without authentication. No physical Android device or live browser sign-in was tested. See ADMIN_TESTING_REPORT.md.
+
+## Tailscale preparation — 2026-12-04
+
+The single-origin Web/API route passed a backend test; the local Waitress API/HBase endpoint and Web root returned HTTP 200. Tailscale Serve/HTTPS was enabled. Through `https://katrinabaculi.tail3c2206.ts.net` from the host, `/`, `/admin`, `/flutter_bootstrap.js`, and `/api/health/hbase` returned HTTP 200; anonymous `/api/admin/users` returned HTTP 401. No separate-device or mobile-data request was tested. See [REMOTE_ACCESS_IMPLEMENTATION_REPORT.md](REMOTE_ACCESS_IMPLEMENTATION_REPORT.md).

@@ -7,6 +7,9 @@ from app import app, signer
 class ReportTests(unittest.TestCase):
     def setUp(self):
         self.client = app.test_client()
+        audit = patch("app.write_audit")
+        audit.start()
+        self.addCleanup(audit.stop)
         self.user = {"name": "Ana", "email": "ana@example.com", "role": "farmer"}
         self.admin = {"name": "Admin", "email": "admin@example.com", "role": "admin"}
 

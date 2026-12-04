@@ -16,3 +16,7 @@ Flutter calls an authenticated Flask API. Flask stores accounts in HBase `app_us
 Verification is a text statement reviewed by an administrator; it is not secure document-based identity proof. Reports are tied to listings, and administrative notes are hidden from ordinary users. HBase and external tile availability are runtime dependencies.
 
 The system excludes payments, bookings, delivery tracking, transaction prices, and official market feeds.
+
+## Private remote access
+
+The built Flutter Web app and Flask API run from one localhost-only Waitress service on port 5002, proxied privately by Tailscale Serve over HTTPS. Android builds use that same MagicDNS HTTPS origin. HBase remains inside WSL and is contacted only by Flask. The private HTTPS endpoint passed host-side Web/API checks; another-device access remains to be tested. See [TAILSCALE_REMOTE_ACCESS_SETUP_GUIDE.md](TAILSCALE_REMOTE_ACCESS_SETUP_GUIDE.md).

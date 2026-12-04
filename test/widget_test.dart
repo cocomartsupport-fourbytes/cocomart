@@ -219,6 +219,12 @@ void main() {
   });
 
   testWidgets('admin page shows account names and emails', (tester) async {
+    tester.view.physicalSize = const Size(900, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
     final fakeAuth = _FakeAdminAuth();
     await tester.pumpWidget(
       MaterialApp(
@@ -226,15 +232,83 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Registered accounts'), 220);
+    await tester.tap(find.text('Users'));
+    await tester.pumpAndSettle();
     expect(find.text('Registered accounts'), findsOneWidget);
     expect(find.text('Farmer'), findsWidgets);
     expect(find.text('farmer@example.com'), findsOneWidget);
-    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.tap(find.byTooltip('Actions for Farmer'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Change role'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Buyer').last);
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Change role'));
+    await tester.pumpAndSettle();
     expect(fakeAuth.updatedRole, 'buyer');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('admin navigation fits a phone and opens management sections', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    await tester.pumpWidget(MaterialApp(home: AdminPage(auth: _FakeAdminAuth(), onLogout: () {})));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull, reason: 'Initial dashboard');
+    expect(find.byType(NavigationBar), findsOneWidget);
+    await tester.tap(find.text('Users'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull, reason: 'Users section');
+    expect(find.text('Registered accounts'), findsOneWidget);
+    await tester.tap(find.text('More'));
+    await tester.pumpAndSettle();
+    expect(find.text('Marketplace listings'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('System health'), 180);
+    await tester.tap(find.text('System health'));
+    await tester.pumpAndSettle();
+    expect(find.text('System health'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('admin desktop sidebar opens the full-width user table and collapses', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() { tester.view.resetPhysicalSize(); tester.view.resetDevicePixelRatio(); });
+    await tester.pumpWidget(MaterialApp(home: AdminPage(auth: _FakeAdminAuth(), onLogout: () {})));
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationRail), findsNothing);
+    await tester.tap(find.text('All users'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DataTable), findsOneWidget);
+    expect(find.text('Email status'), findsOneWidget);
+    await tester.tap(find.byTooltip('Collapse sidebar'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Expand sidebar'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('admin retry replaces an API error with an honest empty state', (tester) async {
+    final auth = _FailingAdminAuth();
+    await tester.pumpWidget(MaterialApp(home: AdminPage(auth: auth, onLogout: () {})));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Farmer listings'));
+    await tester.pumpAndSettle();
+    expect(find.text('This feature is unavailable on the connected server.'), findsOneWidget);
+    expect(find.textContaining('Instance of'), findsNothing);
+    auth.fail = false;
+    await tester.tap(find.text('Retry').first);
+    await tester.pumpAndSettle();
+    expect(find.text('No Farmer listings found'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -245,6 +319,8 @@ void main() {
     final fake = _FakeReviewAuth();
     await tester.pumpWidget(MaterialApp(home: AdminPage(auth: fake, onLogout: () {})));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Verify'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Reject'));
     await tester.pumpAndSettle();
     expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Reject')).onPressed, isNull);
@@ -253,6 +329,8 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Reject'));
     await tester.pumpAndSettle();
     expect(fake.verificationDecision, 'rejected');
+    await tester.tap(find.text('Reports'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Resolve'));
     await tester.pumpAndSettle();
     expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save')).onPressed, isNull);
@@ -290,6 +368,19 @@ class _FakeAdminAuth extends AuthService {
   @override
   Future<void> updateUserRole(String email, String role) async {
     updatedRole = role;
+  }
+}
+
+class _FailingAdminAuth extends _FakeAdminAuth {
+  bool fail = true;
+
+  @override
+  Future<Map<String, dynamic>> request(String path, {Map<String, String>? body,
+    bool authorized = false, String method = 'POST'}) async {
+    if (path == '/api/admin/listings' && fail) {
+      throw const AuthException('This feature is unavailable on the connected server.', statusCode: 404);
+    }
+    return super.request(path, body: body, authorized: authorized, method: method);
   }
 }
 

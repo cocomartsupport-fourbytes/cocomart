@@ -6,6 +6,7 @@ import hmac
 import html
 import math
 import os
+from pathlib import Path
 import re
 import secrets
 import smtplib
@@ -20,10 +21,11 @@ from email.utils import formataddr
 from urllib.parse import quote
 
 import requests
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, send_from_directory, make_response
 from flask_cors import CORS
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.exceptions import NotFound
 
 try:
     from dotenv import load_dotenv
@@ -34,6 +36,7 @@ except ImportError:
 
 
 HBASE_URL = os.getenv("HBASE_REST_URL", "http://127.0.0.1:8080").rstrip("/")
+WEB_BUILD_DIR = Path(os.getenv("COCOMART_WEB_DIR", Path(__file__).resolve().parents[1] / "build" / "web")).resolve()
 SECRET_KEY = os.getenv("FLASK_SECRET_KEY", "")
 if len(SECRET_KEY) < 32 or SECRET_KEY == "change-me" or SECRET_KEY.startswith("replace-"):
     raise RuntimeError("Set FLASK_SECRET_KEY to a long random value in backend/.env")
@@ -52,6 +55,16 @@ registration_lock = threading.Lock()
 rate_limit_lock = threading.Lock()
 auth_attempts = {}
 EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+PASSWORD_MESSAGE = "Use 12-128 characters with uppercase and lowercase letters, a number, a symbol, and no spaces."
+
+
+def strong_password(password):
+    return (12 <= len(password) <= 128 and
+            re.search(r"[a-z]", password) is not None and
+            re.search(r"[A-Z]", password) is not None and
+            re.search(r"[0-9]", password) is not None and
+            re.search(r"[^A-Za-z0-9\s]", password) is not None and
+            re.search(r"\s", password) is None)
 TOKEN_MAX_AGE = 3600
 ROLES = {"farmer", "buyer", "hauler", "admin"}
 PUBLIC_ROLES = {"farmer", "buyer", "hauler"}
@@ -61,7 +74,10 @@ LISTING_STATUSES = {
     "demand": {"open", "fulfilled", "closed"},
     "hauling": {"available", "unavailable"},
 }
-REPORT_CATEGORIES = {"fake_account", "suspicious_buyer", "misleading_price", "incorrect_product", "false_transport", "inappropriate_listing", "other"}
+REPORT_CATEGORIES = {"fake_account", "suspicious_buyer", "misleading_price",
+                     "incorrect_product", "incorrect_purchasing_requirements",
+                     "false_transport", "incorrect_location", "inappropriate_listing",
+                     "suspicious_activity", "general_feedback", "other"}
 OTP_TTL_SECONDS = 300
 OTP_RESEND_SECONDS = 60
 OTP_HMAC_SECRET = os.getenv("OTP_HMAC_SECRET", "")
@@ -84,11 +100,40 @@ def row_url(email):
 
 
 def decode_cells(cells):
-    return {
-        base64.b64decode(cell["column"], validate=True).decode("utf-8"):
-        base64.b64decode(cell["$"], validate=True).decode("utf-8")
-        for cell in cells
-    }
+    # Stargate may return multiple versions of a qualifier. Select the newest
+    # version explicitly instead of relying on the order of the Cell array.
+    latest = {}
+    for cell in cells:
+        column = base64.b64decode(cell["column"], validate=True).decode("utf-8")
+        value = base64.b64decode(cell["$"], validate=True).decode("utf-8")
+        stamp = int(cell.get("timestamp", 0))
+        if column not in latest or stamp >= latest[column][0]:
+            latest[column] = (stamp, value)
+    return {column: value for column, (_, value) in latest.items()}
+
+
+def account_status(values):
+    status = values.get("account:account_status", "active").strip().lower()
+    return status if status in {"active", "suspended"} else "unknown"
+
+
+def email_is_verified(values):
+    value = values.get("account:email_verified", "false").strip().lower()
+    if value == "true":
+        return True
+    if value == "false":
+        return False
+    return None
+
+
+def registration_month(value):
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed.strftime("%Y-%m")
 
 
 def account_role(values):
@@ -112,15 +157,18 @@ def read_user(email):
             "verification_status": values.get("account:verification_status", "unverified"),
             "verification_note": values.get("account:verification_note", ""),
             "verification_reason": values.get("account:verification_reason", ""),
-            "account_status": values.get("account:account_status", "active"),
-            "email_verified": values.get("account:email_verified", "false") == "true",
+            "account_status": account_status(values),
+            "email_verified": email_is_verified(values),
             "email_verified_at": values.get("account:email_verified_at", ""),
+            "created_at": values.get("account:created_at", ""),
+            "session_version": values.get("account:session_version", "0"),
         }
     except (requests.RequestException, ValueError, KeyError, IndexError) as exc:
         raise DatabaseUnavailable from exc
 
 
-def write_user(name, email, password_hash, role="farmer"):
+def write_user(name, email, password_hash, role="farmer", *,
+               email_verified=False, email_verified_at=""):
     cells = [
         {"column": encode(column), "$": encode(value)}
         for column, value in (
@@ -130,8 +178,10 @@ def write_user(name, email, password_hash, role="farmer"):
             ("account:role", role),
             ("account:verification_status", "unverified"),
             ("account:account_status", "active"),
-            ("account:email_verified", "false"),
-            ("account:email_verified_at", ""),
+            ("account:email_verified", "true" if email_verified else "false"),
+            ("account:email_verified_at", email_verified_at),
+            ("account:created_at", datetime.now(timezone.utc).isoformat()),
+            ("account:session_version", "0"),
         )
     ]
     payload = {"Row": [{"key": encode(user_key(email)), "Cell": cells}]}
@@ -174,6 +224,10 @@ def write_account_fields(email, fields):
 
 def otp_row_key(email):
     return f"otp-{user_key(email)}"
+
+
+def registration_otp_row_key(email):
+    return f"registration-{user_key(email)}"
 
 
 def otp_row_url(row_key):
@@ -275,7 +329,7 @@ def send_otp_email(user, code):
           <div style="font-size:28px;font-weight:800">CocoMart</div>
           <div>Connect • Compare • Trade</div>
         </div><div style="padding:30px"><h1 style="font-size:23px">Verify your email address</h1>
-        <p>Hello {name},</p><p>Enter this code in your CocoMart profile:</p>
+        <p>Hello {name},</p><p>Enter this code in CocoMart to confirm your email:</p>
         <div style="font-size:36px;letter-spacing:9px;font-weight:800;color:#064e3b;text-align:center;padding:20px;background:#dcfce7;border-radius:14px">{code}</div>
         <p>This code expires in 5 minutes. If you did not request it, you can ignore this email.</p></div>
         <div style="padding:18px 30px;background:#eaf3ec;font-size:12px">This is an automated CocoMart email. Please do not reply.</div>
@@ -307,7 +361,11 @@ def list_users():
                     "verification_status": values.get("account:verification_status", "unverified"),
                     "verification_note": values.get("account:verification_note", ""),
                     "verification_reason": values.get("account:verification_reason", ""),
-                    "account_status": values.get("account:account_status", "active"),
+                    "account_status": account_status(values),
+                    "email_verified": email_is_verified(values),
+                    "email_verified_at": values.get("account:email_verified_at", ""),
+                    "created_at": values.get("account:created_at", ""),
+                    "id": user_key(values["account:email"]),
                 })
         return sorted(users, key=lambda user: user["email"])
     except (requests.RequestException, ValueError, KeyError, IndexError) as exc:
@@ -385,6 +443,41 @@ def list_reports():
             values = decode_cells(row["Cell"])
             reports.append({key.removeprefix("data:"): value for key, value in values.items() if key.startswith("data:")})
         return sorted(reports, key=lambda item: item.get("created_at", ""), reverse=True)
+    except (requests.RequestException, ValueError, KeyError, IndexError) as exc:
+        raise DatabaseUnavailable from exc
+
+
+def write_audit(actor, action, target_type, target_id, reason):
+    """Append an administrator action without recording credentials or private evidence."""
+    now = datetime.now(timezone.utc).isoformat()
+    item = {"id": f"{now}-{uuid.uuid4().hex}", "actor_email": actor["email"],
+            "actor_name": actor["name"], "action": action, "target_type": target_type,
+            "target_id": target_id, "reason": reason, "timestamp": now,
+            "result": "success"}
+    cells = [{"column": encode(f"data:{key}"), "$": encode(str(value))}
+             for key, value in item.items()]
+    payload = {"Row": [{"key": encode(item["id"]), "Cell": cells}]}
+    try:
+        response = requests.put(f"{HBASE_URL}/app_admin_audit/{quote(item['id'], safe='')}",
+                                json=payload, headers={"Accept": "application/json"}, timeout=5)
+        response.raise_for_status()
+    except requests.RequestException as exc:
+        raise DatabaseUnavailable from exc
+
+
+def list_audit(limit=100):
+    try:
+        response = requests.get(f"{HBASE_URL}/app_admin_audit/*",
+                                headers={"Accept": "application/json"}, timeout=10)
+        if response.status_code == 404:
+            return []
+        response.raise_for_status()
+        events = []
+        for row in response.json().get("Row", []):
+            values = decode_cells(row["Cell"])
+            events.append({key.removeprefix("data:"): value for key, value in values.items()
+                           if key.startswith("data:")})
+        return sorted(events, key=lambda event: event.get("timestamp", ""), reverse=True)[:limit]
     except (requests.RequestException, ValueError, KeyError, IndexError) as exc:
         raise DatabaseUnavailable from exc
 
@@ -531,15 +624,116 @@ def register():
         return error("Name, email, and password are required.", 400)
     if len(name) > 100 or len(email) > 254 or not EMAIL_RE.fullmatch(email):
         return error("Enter a valid name and email address.", 400)
-    if len(password) < 8:
-        return error("Password must have at least 8 characters.", 400)
+    if not strong_password(password):
+        return error(PASSWORD_MESSAGE, 400)
     if not isinstance(role, str) or role not in PUBLIC_ROLES:
         return error("Choose Farmer, Buyer, or Hauling Provider.", 400)
-    with registration_lock:
-        if read_user(email) is not None:
-            return error("Email is already registered.", 409)
-        write_user(name, email, generate_password_hash(password), role=role)
-    return jsonify({"message": "Account created. Please log in."}), 201
+    if read_user(email) is not None:
+        return error("Email is already registered.", 409)
+    if not otp_secret_ready():
+        return error("Email verification is unavailable. Please try again later.", 503)
+    row_key = registration_otp_row_key(email)
+    initial = read_otp_row(row_key) or {}
+    now = int(time.time())
+    requested = int(initial.get("requested_at", "0") or "0")
+    if requested and now < requested + OTP_RESEND_SECONDS:
+        return jsonify({"error": "Wait before requesting another code.",
+                        "retry_after": requested + OTP_RESEND_SECONDS - now}), 429
+    if not claim_otp_rate("register-send-account", email, 10, 86400) or not claim_otp_rate(
+            "register-send-ip", request.remote_addr or "unknown", 30, 3600):
+        return error("Too many registration emails. Try again later.", 429)
+    password_hash = generate_password_hash(password)
+    for _ in range(10):
+        row = read_otp_row(row_key) or {}
+        now = int(time.time())
+        requested = int(row.get("requested_at", "0") or "0")
+        if requested and now < requested + OTP_RESEND_SECONDS:
+            return jsonify({"error": "Wait before requesting another code.",
+                            "retry_after": requested + OTP_RESEND_SECONDS - now}), 429
+        code = f"{secrets.randbelow(1000000):06d}"
+        nonce = secrets.token_hex(16)
+        fields = {"email": email, "name": name, "role": role,
+                  "password_hash": password_hash,
+                  "digest": otp_digest(email, nonce, code), "nonce": nonce,
+                  "expires_at": now + OTP_TTL_SECONDS, "requested_at": now,
+                  "attempts": 0, "state": "registration_pending"}
+        revision = conditional_otp_put(row_key, row.get("revision", ""), fields)
+        if not revision:
+            continue
+        try:
+            send_otp_email({"name": name, "email": email}, code)
+        except (OSError, smtplib.SMTPException, ValueError):
+            conditional_otp_put(row_key, revision, {"state": "delivery_failed", "digest": ""})
+            return error("Email could not be sent. Please try again later.", 503)
+        return jsonify({"message": "Code sent. Your account will be created after email confirmation.",
+                        "expires_in": OTP_TTL_SECONDS,
+                        "resend_after": OTP_RESEND_SECONDS}), 202
+    return error("Another registration request is in progress. Try again.", 409)
+
+
+@app.post("/api/register/verify")
+def verify_registration():
+    data = request.get_json(silent=True)
+    email = data.get("email") if isinstance(data, dict) else None
+    code = data.get("code") if isinstance(data, dict) else None
+    if not isinstance(email, str) or not isinstance(code, str):
+        return error("Enter your email and six-digit code.", 400)
+    email = email.strip().lower()
+    if not EMAIL_RE.fullmatch(email) or not re.fullmatch(r"[0-9]{6}", code):
+        return error("Enter a valid email and six-digit code.", 400)
+    if not claim_otp_rate("register-verify-account", email, 30, 3600) or not claim_otp_rate(
+            "register-verify-ip", request.remote_addr or "unknown", 100, 3600):
+        return error("Too many verification attempts. Try again later.", 429)
+    row_key = registration_otp_row_key(email)
+    for _ in range(10):
+        row = read_otp_row(row_key)
+        if not row or row.get("state") != "registration_pending" or row.get("email") != email:
+            return error("Request a new registration code.", 410)
+        revision = row.get("revision", "")
+        now = int(time.time())
+        if now >= int(row.get("expires_at", "0") or "0"):
+            if conditional_otp_put(row_key, revision, {"state": "expired", "digest": ""}):
+                return error("The code expired. Request a new one.", 410)
+            continue
+        attempts = int(row.get("attempts", "0") or "0")
+        if attempts >= 5:
+            return error("Too many incorrect codes. Request a new one.", 429)
+        expected = otp_digest(email, row.get("nonce", ""), code)
+        if not hmac.compare_digest(row.get("digest", ""), expected):
+            new_attempts = attempts + 1
+            if conditional_otp_put(row_key, revision, {"attempts": new_attempts,
+                    "state": "blocked" if new_attempts >= 5 else "registration_pending",
+                    **({"digest": ""} if new_attempts >= 5 else {})}):
+                return error("Too many incorrect codes. Request a new one." if new_attempts >= 5
+                             else "Incorrect verification code.", 429 if new_attempts >= 5 else 400)
+            continue
+        if row.get("role") not in PUBLIC_ROLES or not row.get("name") or not row.get("password_hash"):
+            return error("Registration details are incomplete. Start again.", 410)
+        with registration_lock:
+            if read_user(email) is not None:
+                return error("Email is already registered.", 409)
+            consumed_revision = conditional_otp_put(
+                row_key, revision,
+                {"state": "registration_consumed", "digest": "", "used_at": now})
+            if not consumed_revision:
+                continue
+            verified_at = datetime.now(timezone.utc).isoformat()
+            try:
+                write_user(row["name"], email, row["password_hash"], role=row["role"],
+                           email_verified=True, email_verified_at=verified_at)
+            except DatabaseUnavailable:
+                # A failed account write should not burn the only valid code.
+                # If HBase committed despite a timeout, the next attempt sees
+                # the existing account and cannot replace it.
+                try:
+                    conditional_otp_put(row_key, consumed_revision,
+                                        {"state": "registration_pending", "digest": row["digest"]})
+                except DatabaseUnavailable:
+                    pass
+                raise
+        return jsonify({"message": "Email confirmed. Account created. Please sign in.",
+                        "email_verified": True, "email_verified_at": verified_at}), 201
+    return error("Another registration attempt is in progress. Try again.", 409)
 
 
 @app.post("/api/login")
@@ -559,10 +753,10 @@ def login():
     user = read_user(email)
     if user is None or not check_password_hash(user["password_hash"], password):
         return error("Incorrect email or password.", 401)
-    if user.get("account_status") == "suspended":
-        return error("This account is suspended.", 403)
+    if user.get("account_status", "active") != "active":
+        return error("This account is not active.", 403)
     clear_auth_attempts("login", email)
-    return jsonify({"token": signer.dumps(email), "user": {
+    return jsonify({"token": signer.dumps({"email": email, "v": user.get("session_version", "0")}), "user": {
         "name": user["name"], "email": email, "role": user["role"],
         "verification_status": user.get("verification_status", "unverified"),
         "email_verified": user.get("email_verified", False),
@@ -575,17 +769,51 @@ def authenticated_user():
     if not authorization.startswith("Bearer "):
         return None, error("Please log in.", 401)
     try:
-        email = signer.loads(authorization[7:], max_age=TOKEN_MAX_AGE)
+        payload = signer.loads(authorization[7:], max_age=TOKEN_MAX_AGE)
     except SignatureExpired:
         return None, error("Your session expired. Please log in again.", 401)
     except BadSignature:
         return None, error("Invalid session. Please log in again.", 401)
+    email = payload.get("email") if isinstance(payload, dict) else payload
+    version = payload.get("v", "0") if isinstance(payload, dict) else "0"
+    if not isinstance(email, str) or not EMAIL_RE.fullmatch(email):
+        return None, error("Invalid session. Please log in again.", 401)
     user = read_user(email)
     if user is None:
         return None, error("Account no longer exists.", 401)
-    if user.get("account_status") == "suspended":
-        return None, error("This account is suspended.", 403)
+    if user.get("account_status", "active") != "active":
+        return None, error("This account is not active.", 403)
+    if user.get("session_version", "0") != version:
+        return None, error("Your session was replaced. Please log in again.", 401)
     return user, None
+
+
+@app.post("/api/account/password")
+def change_password():
+    user, failure = authenticated_user()
+    if failure:
+        return failure
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return error("Enter your current and new password.", 400)
+    current = data.get("current_password")
+    new = data.get("new_password")
+    if not isinstance(current, str) or not isinstance(new, str):
+        return error("Enter your current and new password.", 400)
+    if too_many_attempts("change-password", user["email"], limit=5):
+        return error("Too many password attempts. Try again later.", 429)
+    if not check_password_hash(user["password_hash"], current):
+        return error("Current password is incorrect.", 401)
+    if not strong_password(new):
+        return error(PASSWORD_MESSAGE, 400)
+    if current == new:
+        return error("Choose a different password.", 400)
+    version = uuid.uuid4().hex
+    write_account_fields(user["email"], {"password_hash": generate_password_hash(new),
+                                              "session_version": version})
+    clear_auth_attempts("change-password", user["email"])
+    return jsonify({"message": "Password changed.",
+                    "token": signer.dumps({"email": user["email"], "v": version})})
 
 
 @app.get("/api/me")
@@ -598,6 +826,19 @@ def me():
                     "verification_reason": user.get("verification_reason", ""),
                     "email_verified": user.get("email_verified", False),
                     "email_verified_at": user.get("email_verified_at", "")})
+
+
+@app.patch("/api/me")
+def update_profile():
+    user, failure = authenticated_user()
+    if failure:
+        return failure
+    data = request.get_json(silent=True)
+    name = data.get("name") if isinstance(data, dict) else None
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:
+        return error("Enter a name of 1 to 100 characters.", 400)
+    write_account_fields(user["email"], {"name": name.strip()})
+    return jsonify({"name": name.strip()})
 
 
 @app.get("/api/email-verification/status")
@@ -711,7 +952,41 @@ def admin_users():
         return failure
     if user["role"] != "admin":
         return error("Admin access required.", 403)
-    return jsonify({"users": list_users()})
+    search = request.args.get("q", "").strip().lower()
+    role = request.args.get("role", "")
+    account_status = request.args.get("account_status", "")
+    verification_status = request.args.get("verification_status", "")
+    email_verified = request.args.get("email_verified", "")
+    if len(search) > 100 or (role and role not in ROLES) or (account_status and account_status not in {"active", "suspended"}) or (verification_status and verification_status not in {"unverified", "pending", "under_review", "verified", "rejected", "needs_correction", "revoked"}) or email_verified not in {"", "true", "false"}:
+        return error("Choose valid user filters.", 400)
+    users = [item for item in list_users()
+             if (not search or search in item["name"].lower() or search in item["email"].lower() or search in item["id"])
+             and (not role or item["role"] == role)
+             and (not account_status or item["account_status"] == account_status)
+             and (not verification_status or item["verification_status"] == verification_status)
+             and (not email_verified or item["email_verified"] == (email_verified == "true"))]
+    return jsonify({"users": users})
+
+
+@app.get("/api/admin/users/<path:email>")
+def admin_user_detail(email):
+    admin, failure = authenticated_user()
+    if failure:
+        return failure
+    if admin["role"] != "admin":
+        return error("Admin access required.", 403)
+    email = email.strip().lower()
+    target = read_user(email) if EMAIL_RE.fullmatch(email) else None
+    if target is None:
+        return error("Account not found.", 404)
+    safe = {key: target.get(key) for key in ("name", "email", "role", "verification_status",
+             "verification_note", "verification_reason", "account_status", "email_verified",
+             "email_verified_at", "created_at")}
+    safe["id"] = user_key(email)
+    listings = [item for item in list_listings() if item.get("owner_email") == email]
+    reports = [item for item in list_reports()
+               if item.get("reported_email") == email or item.get("reporter_email") == email]
+    return jsonify({"user": safe, "listings": listings, "reports": reports})
 
 
 @app.patch("/api/admin/users/role")
@@ -729,14 +1004,18 @@ def admin_change_role():
     if not isinstance(email, str) or not isinstance(role, str):
         return error("Enter a valid account and role.", 400)
     email = email.strip().lower()
-    if not EMAIL_RE.fullmatch(email) or role not in ROLES:
+    if not EMAIL_RE.fullmatch(email) or role not in PUBLIC_ROLES:
         return error("Enter a valid account and role.", 400)
     if email == admin["email"] and role != "admin":
         return error("You cannot remove your own admin role.", 400)
     with registration_lock:
-        if read_user(email) is None:
+        target = read_user(email)
+        if target is None:
             return error("Account not found.", 404)
+        if target["role"] == "admin":
+            return error("Administrator roles are managed by the provisioning script.", 403)
         write_role(email, role)
+    write_audit(admin, "user_role_changed", "user", email, f"Role set to {role}")
     return jsonify({"message": "Role updated.", "email": email, "role": role})
 
 
@@ -747,7 +1026,7 @@ def request_verification():
         return failure
     if user["role"] == "admin":
         return error("Administrator accounts do not submit verification requests.", 403)
-    if user.get("verification_status") == "pending":
+    if user.get("verification_status") in {"pending", "under_review"}:
         return error("Your request is already pending.", 409)
     data = request.get_json(silent=True)
     note = data.get("note") if isinstance(data, dict) else None
@@ -765,7 +1044,8 @@ def admin_verifications():
         return failure
     if user["role"] != "admin":
         return error("Admin access required.", 403)
-    return jsonify({"requests": [u for u in list_users() if u["verification_status"] == "pending"]})
+    return jsonify({"requests": [u for u in list_users()
+                                if u["verification_status"] in {"pending", "under_review"}]})
 
 
 @app.patch("/api/admin/verifications/<path:email>")
@@ -778,16 +1058,21 @@ def decide_verification(email):
     data = request.get_json(silent=True)
     decision = data.get("decision") if isinstance(data, dict) else None
     reason = data.get("reason", "") if isinstance(data, dict) else ""
-    if decision not in {"verified", "rejected"} or not isinstance(reason, str) or len(reason) > 500 or (decision == "rejected" and not reason.strip()):
-        return error("Choose approve or reject and provide a reason for rejection.", 400)
+    if decision not in {"under_review", "verified", "rejected", "needs_correction", "revoked"} or not isinstance(reason, str) or len(reason) > 500 or (decision in {"rejected", "needs_correction", "revoked"} and not reason.strip()):
+        return error("Choose a decision and provide a reason for rejection, correction, or revocation.", 400)
     email = email.strip().lower()
     target = read_user(email) if EMAIL_RE.fullmatch(email) else None
     if target is None:
         return error("Account not found.", 404)
-    if target.get("verification_status") != "pending":
-        return error("No pending request for this account.", 409)
+    current_status = target.get("verification_status")
+    if decision == "revoked":
+        if current_status != "verified":
+            return error("Only an approved verification can be revoked.", 409)
+    elif current_status not in {"pending", "under_review"}:
+        return error("No reviewable request for this account.", 409)
     write_account_fields(email, {"verification_status": decision,
         "verification_reason": reason.strip(), "verification_note": ""})
+    write_audit(admin, f"verification_{decision}", "user", email, reason.strip())
     return jsonify({"email": email, "verification_status": decision})
 
 
@@ -801,14 +1086,20 @@ def admin_account_status():
     data = request.get_json(silent=True)
     email = data.get("email") if isinstance(data, dict) else None
     status = data.get("status") if isinstance(data, dict) else None
-    if not isinstance(email, str) or not EMAIL_RE.fullmatch(email.strip().lower()) or status not in {"active", "suspended"}:
-        return error("Enter a valid account and status.", 400)
+    reason = data.get("reason") if isinstance(data, dict) else None
+    if not isinstance(email, str) or not EMAIL_RE.fullmatch(email.strip().lower()) or status not in {"active", "suspended"} or not isinstance(reason, str) or not 5 <= len(reason.strip()) <= 500:
+        return error("Enter a valid account, status, and reason of 5 to 500 characters.", 400)
     email = email.strip().lower()
     if email == admin["email"] and status == "suspended":
         return error("You cannot suspend your own account.", 400)
-    if read_user(email) is None:
+    target = read_user(email)
+    if target is None:
         return error("Account not found.", 404)
+    if target.get("account_status", "active") == status:
+        return error("Account already has that status.", 409)
     write_account_fields(email, {"account_status": status})
+    write_audit(admin, "account_suspended" if status == "suspended" else "account_reactivated",
+                "user", email, reason.strip())
     return jsonify({"email": email, "account_status": status})
 
 
@@ -882,7 +1173,24 @@ def decide_report(report_id):
     item["admin_note"] = note.strip()
     item["updated_at"] = datetime.now(timezone.utc).isoformat()
     write_report(item)
+    write_audit(user, f"report_{status}", "report", report_id, note.strip())
     return jsonify({"id": report_id, "status": status})
+
+
+@app.get("/api/admin/activity")
+def admin_activity():
+    user, failure = authenticated_user()
+    if failure:
+        return failure
+    if user["role"] != "admin":
+        return error("Admin access required.", 403)
+    try:
+        limit = int(request.args.get("limit", "100"))
+    except ValueError:
+        return error("Choose a valid activity limit.", 400)
+    if not 1 <= limit <= 500:
+        return error("Choose an activity limit from 1 to 500.", 400)
+    return jsonify({"activities": list_audit(limit)})
 
 
 @app.get("/api/listings")
@@ -896,15 +1204,63 @@ def get_listings():
     listings = list_listings(kind)
     accounts = {account["email"]: account for account in list_users()}
     verified_emails = {email for email, account in accounts.items()
-                       if account["verification_status"] == "verified" and account["account_status"] == "active"}
+                       if account.get("verification_status") == "verified" and account.get("account_status", "active") == "active"}
     if user["role"] != "admin":
-        listings = [item for item in listings if accounts.get(item.get("owner_email"), {}).get("account_status", "active") == "active"]
+        listings = [item for item in listings
+                    if accounts.get(item.get("owner_email"), {}).get("account_status", "active") == "active"
+                    and (item.get("moderation_status", "active") == "active" or item.get("owner_email") == user["email"])]
     for item in listings:
         item["owner_verified"] = item.get("owner_email") in verified_emails
         item["is_owner"] = item.get("owner_email") == user["email"]
         if not item["is_owner"] and user["role"] != "admin":
             item.pop("owner_email", None)
     return jsonify({"listings": listings})
+
+
+@app.get("/api/admin/listings")
+def admin_listings():
+    admin, failure = authenticated_user()
+    if failure:
+        return failure
+    if admin["role"] != "admin":
+        return error("Admin access required.", 403)
+    kind = request.args.get("type", "")
+    if kind and kind not in LISTING_ROLES:
+        return error("Unknown listing type.", 400)
+    listings = list_listings(kind or None)
+    report_counts = {}
+    for report in list_reports():
+        listing_id = report.get("listing_id")
+        report_counts[listing_id] = report_counts.get(listing_id, 0) + 1
+    for item in listings:
+        item["moderation_status"] = item.get("moderation_status", "active")
+        item["report_count"] = report_counts.get(item["id"], 0)
+    return jsonify({"listings": listings})
+
+
+@app.patch("/api/admin/listings/<listing_id>/moderation")
+def moderate_listing(listing_id):
+    admin, failure = authenticated_user()
+    if failure:
+        return failure
+    if admin["role"] != "admin":
+        return error("Admin access required.", 403)
+    data = request.get_json(silent=True)
+    action = data.get("action") if isinstance(data, dict) else None
+    reason = data.get("reason") if isinstance(data, dict) else None
+    if action not in {"deactivate", "restore"} or not isinstance(reason, str) or not 5 <= len(reason.strip()) <= 500:
+        return error("Choose deactivate or restore and provide a reason of 5 to 500 characters.", 400)
+    item = read_listing(listing_id)
+    if item is None:
+        return error("Listing not found.", 404)
+    status = "inactive" if action == "deactivate" else "active"
+    if item.get("moderation_status", "active") == status:
+        return error("Listing already has that moderation status.", 409)
+    item.update({"moderation_status": status, "moderation_reason": reason.strip(),
+                 "moderated_by": admin["email"], "moderated_at": datetime.now(timezone.utc).isoformat()})
+    write_listing(item)
+    write_audit(admin, f"listing_{action}", "listing", listing_id, reason.strip())
+    return jsonify({"id": listing_id, "moderation_status": status})
 
 
 @app.post("/api/listings")
@@ -937,7 +1293,7 @@ def update_listing(listing_id):
     item = read_listing(listing_id)
     if item is None:
         return error("Listing not found.", 404)
-    if item["owner_email"] != user["email"] and user["role"] != "admin":
+    if item["owner_email"] != user["email"]:
         return error("You cannot change this listing.", 403)
     data = request.get_json(silent=True)
     fields, problem = validate_listing(data, item["type"])
@@ -957,7 +1313,7 @@ def delete_listing(listing_id):
     item = read_listing(listing_id)
     if item is None:
         return error("Listing not found.", 404)
-    if item["owner_email"] != user["email"] and user["role"] != "admin":
+    if item["owner_email"] != user["email"]:
         return error("You cannot remove this listing.", 403)
     try:
         response = requests.delete(listing_url(listing_id), timeout=5)
@@ -977,10 +1333,34 @@ def admin_summary():
     users = list_users()
     listings = list_listings()
     reports = list_reports()
-    return jsonify({"users_by_role": {role: sum(u["role"] == role for u in users) for role in ROLES},
-                    "listings_by_type": {kind: sum(i["type"] == kind for i in listings) for kind in LISTING_ROLES},
-                    "reports_by_status": {status: sum(r.get("status") == status for r in reports) for status in {"pending", "under_review", "resolved", "dismissed"}},
-                    "total_users": len(users), "total_listings": len(listings), "total_reports": len(reports)})
+    registration_months = [registration_month(u.get("created_at", "")) for u in users]
+    months = sorted({month for month in registration_months if month})
+    return jsonify({
+        "users_by_role": {role: sum(u["role"] == role for u in users) for role in ROLES},
+        "listings_by_type": {kind: sum(i["type"] == kind for i in listings) for kind in LISTING_ROLES},
+        "reports_by_status": {status: sum(r.get("status") == status for r in reports)
+                              for status in ("pending", "under_review", "resolved", "dismissed")},
+        "verification_by_status": {status: sum(u["verification_status"] == status for u in users)
+                                   for status in ("unverified", "pending", "under_review", "verified", "rejected", "needs_correction", "revoked")},
+        "registration_by_month": {month: registration_months.count(month) for month in months},
+        "undated_accounts": registration_months.count(None),
+        "registered_users_include_admins": True,
+        "reports_by_category": {category: sum(r.get("category") == category for r in reports)
+                                for category in sorted({r.get("category", "other") for r in reports})},
+        "total_users": len(users), "total_listings": len(listings), "total_reports": len(reports),
+        "email_verified_accounts": sum(u["email_verified"] is True for u in users),
+        "unknown_email_status": sum(u["email_verified"] is None for u in users),
+        "identity_verified_accounts": sum(u["verification_status"] == "verified" for u in users),
+        "pending_verification_requests": sum(u["verification_status"] in {"pending", "under_review"} for u in users),
+        "active_accounts": sum(u["account_status"] == "active" for u in users),
+        "suspended_accounts": sum(u["account_status"] == "suspended" for u in users),
+        "unknown_account_status": sum(u["account_status"] not in {"active", "suspended"} for u in users),
+        "active_product_listings": sum(i["type"] == "product" and i.get("status") == "available" and i.get("moderation_status", "active") == "active" for i in listings),
+        "open_buyer_demands": sum(i["type"] == "demand" and i.get("status") == "open" and i.get("moderation_status", "active") == "active" for i in listings),
+        "available_hauling_services": sum(i["type"] == "hauling" and i.get("status") == "available" and i.get("moderation_status", "active") == "active" for i in listings),
+        "pending_reports": sum(r.get("status") == "pending" for r in reports),
+        "resolved_reports": sum(r.get("status") == "resolved" for r in reports),
+    })
 
 
 @app.get("/api/health")
@@ -991,13 +1371,55 @@ def health():
 @app.get("/api/health/hbase")
 def health_hbase():
     try:
-        for table in ("app_users", "app_listings", "app_reports", "app_email_otps", "app_email_rate_limits"):
+        for table in ("app_users", "app_listings", "app_reports", "app_email_otps", "app_email_rate_limits", "app_admin_audit"):
             response = requests.get(f"{HBASE_URL}/{table}/schema", timeout=5)
             response.raise_for_status()
     except requests.RequestException:
-        return error("HBase REST or a required table is unavailable. Check app_users, app_listings, app_reports, app_email_otps, and app_email_rate_limits.", 503)
+        return error("HBase REST or a required table is unavailable. Check app_users, app_listings, app_reports, app_email_otps, app_email_rate_limits, and app_admin_audit.", 503)
     return jsonify({"status": "ok"})
 
 
+@app.get("/api/admin/health")
+def admin_health():
+    user, failure = authenticated_user()
+    if failure:
+        return failure
+    if user["role"] != "admin":
+        return error("Admin access required.", 403)
+    try:
+        for table in ("app_users", "app_listings", "app_reports", "app_email_otps", "app_email_rate_limits", "app_admin_audit"):
+            response = requests.get(f"{HBASE_URL}/{table}/schema", timeout=5)
+            response.raise_for_status()
+        database = "operational"
+    except requests.RequestException:
+        database = "unavailable"
+    return jsonify({
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "api": "operational",
+        "hbase": database,
+        "email": "configured" if otp_secret_ready() else "unknown",
+    })
+
+
+@app.get("/")
+@app.get("/<path:asset_path>")
+def web_application(asset_path=""):
+    """Serve the built Flutter app and API from one private HTTPS origin."""
+    if asset_path.startswith("api/") or asset_path == "api":
+        return error("Endpoint not found.", 404)
+    if not (WEB_BUILD_DIR / "index.html").is_file():
+        return error("Web build is unavailable. Run flutter build web.", 503)
+    if asset_path:
+        try:
+            return send_from_directory(WEB_BUILD_DIR, asset_path)
+        except NotFound:
+            if "." in Path(asset_path).name:
+                raise
+    response = make_response(send_from_directory(WEB_BUILD_DIR, "index.html"))
+    response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000)
+    app.run(host=os.getenv("FLASK_HOST", "127.0.0.1"),
+            port=int(os.getenv("FLASK_PORT", "5000")))

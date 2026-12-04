@@ -49,7 +49,9 @@ class _LoginPageState extends State<LoginPage> {
   Widget build(BuildContext context) => AuthScreen(
     heading: 'Sign in',
     title: 'Welcome back',
-    subtitle: 'Sign in to your CocoMart account.',
+    subtitle: AuthService.isOffline
+        ? 'Sign in to an account stored on this phone.'
+        : 'Sign in to your CocoMart account.',
     onBack: () => Navigator.of(context).maybePop(),
     child: Form(
       key: form,
@@ -85,6 +87,15 @@ class _LoginPageState extends State<LoginPage> {
               'New to CocoMart? Create an account',
               style: TextStyle(color: Theme.of(context).colorScheme.primary),
             ),
+          ),
+          if (AuthService.isOffline) FutureBuilder<bool>(
+            future: widget.auth.canSetupOfflineAdmin(),
+            builder: (context, snapshot) => snapshot.data == true
+                ? TextButton(
+                    onPressed: loading ? null : () => Navigator.pushNamed(context, '/offline-admin'),
+                    child: const Text('Set up this phone as administrator'),
+                  )
+                : const SizedBox.shrink(),
           ),
         ],
       ),

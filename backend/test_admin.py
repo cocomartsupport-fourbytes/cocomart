@@ -8,6 +8,9 @@ class AdminApiTests(unittest.TestCase):
     def setUp(self):
         self.client = app.test_client()
         auth_attempts.clear()
+        audit = patch("app.write_audit")
+        audit.start()
+        self.addCleanup(audit.stop)
 
     def test_admin_can_list_accounts_without_password_hashes(self):
         user = {"name": "Admin", "email": "copramart@gmail.com", "role": "admin"}
@@ -31,19 +34,25 @@ class AdminApiTests(unittest.TestCase):
         with patch("app.read_user", return_value=None), patch("app.write_user") as write_user:
             response = self.client.post("/api/register", json={
                 "name": "Farmer", "email": "farmer@example.com",
-                "password": "password123", "role": "admin",
+                "password": "StrongPassword123!", "role": "admin",
             })
         self.assertEqual(response.status_code, 400)
         write_user.assert_not_called()
 
     def test_buyer_registration_stores_buyer_role(self):
-        with patch("app.read_user", return_value=None), patch("app.write_user") as write_user:
+        with patch("app.read_user", return_value=None), patch("app.write_user") as write_user, \
+                patch("app.read_otp_row", return_value=None), \
+                patch("app.conditional_otp_put", return_value="revision") as put, \
+                patch("app.claim_otp_rate", return_value=True), \
+                patch("app.otp_secret_ready", return_value=True), \
+                patch("app.send_otp_email"):
             response = self.client.post("/api/register", json={
                 "name": "Buyer", "email": "buyer@example.com",
-                "password": "password123", "role": "buyer",
+                "password": "StrongPassword123!", "role": "buyer",
             })
-        self.assertEqual(response.status_code, 201)
-        self.assertEqual(write_user.call_args.kwargs, {"role": "buyer"})
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(put.call_args.args[2]["role"], "buyer")
+        write_user.assert_not_called()
 
     def test_admin_can_change_a_role(self):
         admin = {"name": "Admin", "email": "copramart@gmail.com", "role": "admin"}
@@ -77,13 +86,19 @@ class AdminApiTests(unittest.TestCase):
         write_role.assert_not_called()
 
     def test_hauler_registration_and_password_hash(self):
-        with patch("app.read_user", return_value=None), patch("app.write_user") as write_user:
+        with patch("app.read_user", return_value=None), patch("app.write_user") as write_user, \
+                patch("app.read_otp_row", return_value=None), \
+                patch("app.conditional_otp_put", return_value="revision") as put, \
+                patch("app.claim_otp_rate", return_value=True), \
+                patch("app.otp_secret_ready", return_value=True), \
+                patch("app.send_otp_email"):
             response = self.client.post("/api/register", json={
-                "name": "Driver", "email": "driver@example.com", "password": "long-password-123", "role": "hauler",
+                "name": "Driver", "email": "driver@example.com", "password": "Long-password-123", "role": "hauler",
             })
-        self.assertEqual(response.status_code, 201)
-        self.assertNotEqual(write_user.call_args.args[2], "long-password-123")
-        self.assertEqual(write_user.call_args.kwargs["role"], "hauler")
+        self.assertEqual(response.status_code, 202)
+        self.assertNotEqual(put.call_args.args[2]["password_hash"], "Long-password-123")
+        self.assertEqual(put.call_args.args[2]["role"], "hauler")
+        write_user.assert_not_called()
 
     def test_suspended_account_cannot_use_existing_token(self):
         user = {"name": "Farmer", "email": "farmer@example.com", "role": "farmer", "account_status": "suspended"}

@@ -177,6 +177,7 @@ class AuthField extends StatefulWidget {
     this.keyboardType,
     this.obscureText = false,
     this.onSubmitted,
+    this.onChanged,
   });
   final String label;
   final String hint;
@@ -185,6 +186,7 @@ class AuthField extends StatefulWidget {
   final TextInputType? keyboardType;
   final bool obscureText;
   final VoidCallback? onSubmitted;
+  final ValueChanged<String>? onChanged;
 
   @override
   State<AuthField> createState() => _AuthFieldState();
@@ -226,6 +228,7 @@ class _AuthFieldState extends State<AuthField> {
         child: TextFormField(
           focusNode: fieldFocus,
           controller: widget.controller,
+          onChanged: widget.onChanged,
           validator: widget.validator,
           keyboardType: widget.keyboardType,
           obscureText: widget.obscureText && !passwordVisible,

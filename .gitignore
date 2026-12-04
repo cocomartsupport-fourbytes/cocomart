@@ -66,3 +66,4 @@ __pycache__/
 # Flutter generated files
 .dart_tool/
 build/
+/scripts/.runtime/
