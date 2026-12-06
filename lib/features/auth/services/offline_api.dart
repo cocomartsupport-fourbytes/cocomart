@@ -244,7 +244,7 @@ class OfflineApi {
       final id = uri.pathSegments[2];
       final item = await _get('listings', id);
       if (item == null) throw const OfflineApiException('Listing not found.');
-      if (item['owner_email'] != user['email'] && user['role'] != 'admin') {
+      if (item['owner_email'] != user['email']) {
         throw const OfflineApiException('You cannot change this listing.');
       }
       if (method == 'DELETE') {

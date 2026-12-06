@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.0+1
+version: 1.0.1+2
 
 environment:
   sdk: ^3.13.5
@@ -36,6 +36,14 @@ dependencies:
   cupertino_icons: ^1.0.8
   http: ^1.5.0
   flutter_secure_storage: ^11.2.0
+  image_picker: ^1.2.4
+  flutter_map: ^8.3.2
+  geolocator: ^14.1.2
+  latlong2: ^0.10.1
+  url_launcher: ^6.3.3
+  google_sign_in: 7.2.0
+  flutter_facebook_auth: 7.3.3
+  google_sign_in_web: 1.1.3
 
 dev_dependencies:
   flutter_test:
@@ -47,6 +55,7 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
@@ -60,6 +69,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/coconut_hero.png
+    - assets/icon/cocomart_coconut.png
 
   # To add assets to your application, add an assets section, like this:
   # assets:

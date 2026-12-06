@@ -7,6 +7,7 @@ import 'package:copramart/core/theme/app_theme.dart';
 import 'package:copramart/core/theme/brand_page_header.dart';
 import 'package:copramart/core/theme/theme_controller.dart';
 import 'package:copramart/features/auth/services/auth_service.dart';
+import 'package:copramart/features/dashboard/widgets/notification_bell.dart';
 
 class AdminPage extends StatefulWidget {
   const AdminPage({super.key, required this.auth, required this.onLogout});
@@ -57,6 +58,10 @@ class _AdminPageState extends State<AdminPage> {
   late Future<Map<String, dynamic>> listings;
   late Future<Map<String, dynamic>> activity;
   late Future<Map<String, dynamic>> health;
+  late Future<Map<String, dynamic>> locationReview;
+  String mapRole = 'all';
+  String mapVerification = 'all';
+  String mapArea = '';
   int selected = 0;
   String search = '';
   String roleFilter = 'all';
@@ -95,11 +100,19 @@ class _AdminPageState extends State<AdminPage> {
     if (section == 1 || section == 2) accounts = _guard(widget.auth.getAdminUsers());
     if (section == 2) pending = _guard(widget.auth.getPendingVerifications());
     if (section == 3) reports = _guard(widget.auth.request('/api/admin/reports', authorized: true));
+    if (section == 8) {
+      locationReview = _guard(widget.auth.request(
+        '/api/admin/locations', authorized: true));
+    }
     if (section >= 5 && section <= 7) {
       listings = _guard(widget.auth.request('/api/admin/listings', authorized: true));
     }
     if (section == 10) activity = _guard(widget.auth.request('/api/admin/activity', authorized: true));
     if (section == 11) health = _guard(widget.auth.request('/api/admin/health', authorized: true));
+    if (section == 12) {
+      activity = _guard(widget.auth.request('/api/admin/activity?limit=500', authorized: true));
+      reports = _guard(widget.auth.request('/api/admin/reports', authorized: true));
+    }
   }
 
   Future<T> _guard<T>(Future<T> future) {
@@ -778,6 +791,7 @@ class _AdminPageState extends State<AdminPage> {
       (9, 'Reports and analytics', Icons.bar_chart_rounded, 'Actual system distributions'),
       (10, 'Administrative activity', Icons.history, 'Recorded administrator actions'),
       (11, 'System health', Icons.monitor_heart_outlined, 'API, HBase, and email configuration'),
+      (12, 'Security center', Icons.security_outlined, 'Account events and security concerns'),
     ]) Padding(padding: const EdgeInsets.only(bottom: 8), child: Card(child: ListTile(
       leading: Icon(entry.$3), title: Text(entry.$2), subtitle: Text(entry.$4),
       trailing: const Icon(Icons.chevron_right), onTap: () => select(entry.$1),
@@ -854,6 +868,59 @@ class _AdminPageState extends State<AdminPage> {
     }),
   ]);
 
+  Widget _securityPage() => ListView(padding: const EdgeInsets.all(24), children: [
+    _header('Security center', 'Review recorded account events and reported concerns.', Icons.security_outlined),
+    const SizedBox(height: 16),
+    const Text('Event history is limited to the 500 most recent audit records. Failed sign-ins are recorded without passwords.'),
+    const SizedBox(height: 20),
+    Text('Security concerns', style: Theme.of(context).textTheme.titleLarge),
+    FutureBuilder<Map<String, dynamic>>(future: reports, builder: (context, snapshot) {
+      if (!snapshot.hasData) return _loadingOrError(snapshot, 'Security reports');
+      final items = ((snapshot.data!['reports'] as List?) ?? [])
+        .cast<Map<String, dynamic>>()
+        .where((item) => item['report_type'] == 'security_incident').toList();
+      if (items.isEmpty) return const Card(child: ListTile(title: Text('No security concerns submitted')));
+      return Column(children: [for (final item in items) Card(child: ListTile(
+        leading: const Icon(Icons.report_outlined),
+        title: Text((item['status'] ?? 'pending').toString()),
+        subtitle: Text('${item['reporter_email'] ?? ''}\n${item['description'] ?? ''}'),
+        trailing: TextButton(onPressed: () => select(3), child: const Text('Review')),
+      ))]);
+    }),
+    const SizedBox(height: 20),
+    Text('Account and session events', style: Theme.of(context).textTheme.titleLarge),
+    FutureBuilder<Map<String, dynamic>>(future: activity, builder: (context, snapshot) {
+      if (!snapshot.hasData) return _loadingOrError(snapshot, 'Security events');
+      final all = ((snapshot.data!['activities'] as List?) ?? [])
+        .cast<Map<String, dynamic>>();
+      final cutoff = DateTime.now().toUtc().subtract(const Duration(hours: 1));
+      final failures = <String, int>{};
+      for (final event in all) {
+        final when = DateTime.tryParse((event['timestamp'] ?? '').toString());
+        if (event['action'] == 'login_failed' && when != null && when.isAfter(cutoff)) {
+          final email = (event['actor_email'] ?? '').toString();
+          failures[email] = (failures[email] ?? 0) + 1;
+        }
+      }
+      final repeated = failures.entries.where((entry) => entry.value >= 5).toList();
+      final items = all
+        .where((item) => ['login_', 'password_', 'account_', 'logout', 'security_']
+          .any((prefix) => (item['action'] ?? '').toString().startsWith(prefix))).toList();
+      if (items.isEmpty) return const Card(child: ListTile(title: Text('No account events recorded')));
+      return Column(children: [
+        for (final entry in repeated) Card(child: ListTile(
+          leading: const Icon(Icons.warning_amber_outlined),
+          title: const Text('Repeated failed sign-ins to review'),
+          subtitle: Text('${entry.key} · ${entry.value} attempts in the past hour'),
+        )),
+        for (final item in items) Card(child: ListTile(
+        leading: const Icon(Icons.shield_outlined),
+        title: Text((item['action'] ?? '').toString().replaceAll('_', ' ')),
+        subtitle: Text('${item['actor_email'] ?? ''}  ${item['timestamp'] ?? ''}'),
+      ))]);
+    }),
+  ]);
+
   Widget _analyticsPage() => ListView(padding: const EdgeInsets.all(24), children: [
     _header('Reports and analytics', 'Saved account, marketplace, and complaint totals.', Icons.bar_chart_rounded),
     const SizedBox(height: 20),
@@ -874,6 +941,51 @@ class _AdminPageState extends State<AdminPage> {
     }),
   ]);
 
+  Widget _locationPage() => ListView(padding: const EdgeInsets.all(24), children: [
+    _header('Location and mapping', 'Authorized public marketplace coverage and location reports.', Icons.map_outlined),
+    const SizedBox(height: 14),
+    OutlinedButton.icon(onPressed: () => Navigator.pushNamed(context, '/locations'),
+      icon: const Icon(Icons.open_in_new), label: const Text('Explore nearby map')),
+    FutureBuilder<Map<String, dynamic>>(future: locationReview, builder: (context, snapshot) {
+      if (!snapshot.hasData) return _loadingOrError(snapshot, 'Locations');
+      final data = snapshot.data!;
+      final all = (data['locations'] as List).cast<Map<String, dynamic>>();
+      final shown = all.where((item) =>
+        (mapRole == 'all' || item['role'] == mapRole) &&
+        (mapVerification == 'all' || item['verification_status'] == mapVerification) &&
+        (mapArea.isEmpty || '${item['municipality']} ${item['barangay']}'.toLowerCase()
+          .contains(mapArea.toLowerCase()))).toList();
+      final reports = (data['incorrect_location_reports'] as List).cast<Map<String, dynamic>>();
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('${data['total']} shared marketplace locations',
+          style: Theme.of(context).textTheme.titleLarge),
+        Wrap(spacing: 8, children: [
+          for (final role in ['all', 'farmer', 'buyer', 'hauler'])
+            ChoiceChip(label: Text(role), selected: mapRole == role,
+              onSelected: (_) => setState(() => mapRole = role)),
+          for (final status in ['all', 'verified', 'unverified'])
+            ChoiceChip(label: Text(status == 'all' ? 'Any verification' : status),
+              selected: mapVerification == status,
+              onSelected: (_) => setState(() => mapVerification = status)),
+        ]),
+        TextField(decoration: const InputDecoration(labelText: 'Filter municipality or barangay'),
+          onChanged: (value) => setState(() => mapArea = value)),
+        if (shown.isEmpty) const ListTile(title: Text('No shared locations match these filters.')),
+        for (final item in shown) Card(child: ListTile(
+          title: Text(item['name']?.toString() ?? 'Member'),
+          subtitle: Text('${item['role']} · ${item['municipality']} ${item['barangay']} · ${item['verification_status']}'),
+          trailing: Text((item['location'] as Map)['visibility'].toString()))),
+        const SizedBox(height: 14),
+        Text('Incorrect location reports: ${reports.length}',
+          style: Theme.of(context).textTheme.titleLarge),
+        for (final report in reports) Card(child: ListTile(
+          title: Text(report['listing_title']?.toString() ?? 'Location report'),
+          subtitle: Text('${report['status']} · ${report['description']}'),
+          onTap: () => select(3))),
+      ]);
+    }),
+  ]);
+
   Widget _page() => switch (selected) {
     1 => _users(),
     2 => _verifications(),
@@ -882,15 +994,11 @@ class _AdminPageState extends State<AdminPage> {
     5 => _listingPage('product', 'Farmer listings', Icons.agriculture_outlined),
     6 => _listingPage('demand', 'Buyer demands', Icons.shopping_bag_outlined),
     7 => _listingPage('hauling', 'Hauling services', Icons.local_shipping_outlined),
-    8 => ListView(padding: const EdgeInsets.all(24), children: [
-      _header('Location and mapping', 'Saved approximate marketplace positions.', Icons.map_outlined),
-      const SizedBox(height: 20),
-      OutlinedButton.icon(onPressed: () => Navigator.pushNamed(context, '/locations'),
-        icon: const Icon(Icons.open_in_new), label: const Text('Open location map')),
-    ]),
+    8 => _locationPage(),
     9 => _analyticsPage(),
     10 => _activityPage(),
     11 => _healthPage(),
+    12 => _securityPage(),
     _ => _dashboard(),
   };
 
@@ -899,7 +1007,7 @@ class _AdminPageState extends State<AdminPage> {
     4 => 'More', 5 => 'Farmer listings', 6 => 'Buyer demands',
     7 => 'Hauling services', 8 => 'Location and mapping',
     9 => 'Reports and analytics', 10 => 'Activity logs',
-    11 => 'System health', _ => 'Dashboard',
+    11 => 'System health', 12 => 'Security center', _ => 'Dashboard',
   };
 
   Widget _sideGroup(String title) => sidebarExpanded
@@ -954,6 +1062,7 @@ class _AdminPageState extends State<AdminPage> {
         _sideItem('Reports and analytics', Icons.bar_chart_rounded, 9),
         _sideItem('Activity logs', Icons.history, 10),
         _sideItem('System health', Icons.monitor_heart_outlined, 11),
+        _sideItem('Security center', Icons.security_outlined, 12),
       ])),
       const Divider(color: Colors.white24),
       ListTile(leading: const Icon(Icons.person_outline, color: Colors.white),
@@ -978,13 +1087,17 @@ class _AdminPageState extends State<AdminPage> {
           Text('COCOMART  /  ADMINISTRATOR', style: Theme.of(context).textTheme.labelSmall),
           Text(_pageTitle(), style: Theme.of(context).textTheme.titleLarge),
         ]) : Text(selected > 4 ? _pageTitle() : 'Admin'), actions: [
-        if (desktop) IconButton(onPressed: openUserSearch, tooltip: 'Search users',
-          icon: const Icon(Icons.search)),
-        IconButton(onPressed: refresh, tooltip: 'Refresh', icon: const Icon(Icons.refresh)),
-        IconButton(onPressed: () => Navigator.pushNamed(context, '/profile'),
-          tooltip: 'Profile', icon: const Icon(Icons.person_outline)),
+        if (desktop) SizedBox(width: 210, child: TextField(
+          decoration: const InputDecoration(prefixIcon: Icon(Icons.search),
+            hintText: 'Search users', isDense: true),
+          onSubmitted: (value) { select(1); setState(() { search = value.toLowerCase(); searchController.text = value; }); },
+        )),
+        NotificationBell(auth: widget.auth, desktop: desktop),
         IconButton(onPressed: toggleTheme, tooltip: 'Toggle theme',
           icon: const Icon(Icons.brightness_6_outlined)),
+        IconButton(onPressed: () => Navigator.pushNamed(context, '/profile'),
+          tooltip: 'Profile', icon: const Icon(Icons.person_outline)),
+        IconButton(onPressed: refresh, tooltip: 'Refresh', icon: const Icon(Icons.refresh)),
         IconButton(onPressed: widget.onLogout, tooltip: 'Logout',
           icon: const Icon(Icons.logout)),
       ]),

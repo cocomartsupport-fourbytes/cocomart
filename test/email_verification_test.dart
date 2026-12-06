@@ -16,7 +16,7 @@ class _EmailAuth extends AuthService {
   int sends = 0;
 
   @override
-  Future<Map<String, dynamic>> request(String path, {Map<String, String>? body,
+  Future<Map<String, dynamic>> request(String path, {Map<String, dynamic>? body,
     bool authorized = false, String method = 'POST'}) async {
     if (path == '/api/reports/mine') return {'reports': <Map<String, dynamic>>[]};
     if (path.endsWith('/request') || path.endsWith('/resend')) {
@@ -40,10 +40,26 @@ class _DelayedEmailAuth extends _EmailAuth {
   final pendingSend = Completer<Map<String, dynamic>>();
 
   @override
-  Future<Map<String, dynamic>> request(String path, {Map<String, String>? body,
+  Future<Map<String, dynamic>> request(String path, {Map<String, dynamic>? body,
     bool authorized = false, String method = 'POST'}) {
     if (path.endsWith('/request')) return pendingSend.future;
     return super.request(path, body: body, authorized: authorized, method: method);
+  }
+}
+
+class _PreferencesAuth extends _EmailAuth {
+  _PreferencesAuth() {
+    currentUser = const AuthUser(name: 'Ana', email: 'ana@example.com',
+      role: 'farmer', profile: {'notify_marketplace': 'false',
+        'notify_reports': 'true', 'farm_name': 'Ana Farm'});
+  }
+  Map<String, String>? savedPreferences;
+
+  @override
+  Future<void> updateProfile(Map<String, String> profile) async {
+    savedPreferences = profile;
+    currentUser = AuthUser(name: 'Ana', email: 'ana@example.com',
+      role: 'farmer', profile: {...currentUser!.profile, ...profile});
   }
 }
 
@@ -102,29 +118,62 @@ void main() {
 
   testWidgets('profile keeps email and identity verification separate', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
     try {
     final auth = _EmailAuth();
     await tester.pumpWidget(MaterialApp(theme: buildAppTheme(),
       home: AccountPage(auth: auth, onLogout: () {})));
     await tester.pumpAndSettle();
     expect(find.text('Email not verified'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Identity or business verification'), 200,
-      scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(find.text('Identity or business verification'));
     expect(find.text('Identity or business verification'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Verify Email Address'), -200,
-      scrollable: find.byType(Scrollable).first);
-    await tester.tap(find.text('Verify Email Address'));
+    await tester.ensureVisible(find.text('Verify email'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Verify email'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '123456');
     await tester.pump();
     await tester.tap(find.text('Verify code'));
     await tester.pumpAndSettle();
-    expect(find.text('Email Verified'), findsOneWidget);
+    expect(find.text('Email verified'), findsWidgets);
     expect(find.text('Identity or business verification'), findsOneWidget);
     expect(tester.takeException(), isNull);
     } finally {
       debugDefaultTargetPlatformOverride = null;
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
     }
+  });
+
+  testWidgets('notification preferences opens its own screen and saves only switches',
+      (tester) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize(); tester.view.resetDevicePixelRatio();
+    });
+    final auth = _PreferencesAuth();
+    await tester.pumpWidget(MaterialApp(theme: buildAppTheme(),
+      home: AccountPage(auth: auth, onLogout: () {})));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Notification preferences'));
+    await tester.tap(find.text('Notification preferences'));
+    await tester.pumpAndSettle();
+    expect(find.text('Choose the updates you want'), findsOneWidget);
+    expect(find.text('Edit profile'), findsNothing);
+    final switches = find.byType(SwitchListTile);
+    expect(tester.widget<SwitchListTile>(switches.first).value, isFalse);
+    expect(tester.widget<SwitchListTile>(switches.last).value, isTrue);
+    await tester.tap(find.text('Marketplace updates'));
+    await tester.pump();
+    await tester.tap(find.text('Save preferences'));
+    await tester.pumpAndSettle();
+    expect(auth.savedPreferences, {
+      'notify_marketplace': 'true', 'notify_reports': 'true'});
+    expect(auth.currentUser!.profile['farm_name'], 'Ana Farm');
+    expect(find.text('Notification preferences saved.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
 

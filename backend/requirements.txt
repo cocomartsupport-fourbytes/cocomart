@@ -3,3 +3,5 @@ flask-cors>=4,<7
 requests>=2.31,<3
 python-dotenv>=1,<2
 waitress>=3.0,<4
+Pillow>=12,<14
+google-auth>=2.35,<3

@@ -1,0 +1,28 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "CocoMart Web (local API)",
+      "request": "launch",
+      "type": "dart",
+      "deviceId": "chrome",
+      "program": "lib/main.dart",
+      "args": [
+        "--web-port=5150",
+        "--web-hostname=localhost",
+        "--dart-define=PHONE_OFFLINE=false",
+        "--dart-define=API_BASE_URL=http://127.0.0.1:5002"
+      ]
+    },
+    {
+      "name": "CocoMart Android (Tailscale)",
+      "request": "launch",
+      "type": "dart",
+      "program": "lib/main.dart",
+      "args": [
+        "--dart-define=PHONE_OFFLINE=false",
+        "--dart-define=API_BASE_URL=https://katrinabaculi.tail3c2206.ts.net"
+      ]
+    }
+  ]
+}

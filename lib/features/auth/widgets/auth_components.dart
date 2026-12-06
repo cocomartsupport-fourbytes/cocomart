@@ -82,24 +82,15 @@ class AuthScreen extends StatelessWidget {
                 width: 52,
                 height: 52,
                 decoration: BoxDecoration(
-                  color: const Color(0xFFEAF4EB),
+                  color: const Color(0xFF0B5A3C),
                   borderRadius: BorderRadius.circular(15),
                 ),
                 alignment: Alignment.center,
-                child: Container(
-                  width: 30,
-                  height: 30,
-                  decoration: const BoxDecoration(
-                    shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      colors: [Color(0xFF14532D), Color(0xFF22C55E)],
-                    ),
-                  ),
-                  child: const Icon(
-                    Icons.person_outline,
-                    size: 22,
-                    color: Colors.white,
-                  ),
+                child: Image.asset(
+                  'assets/icon/cocomart_coconut.png',
+                  width: 43,
+                  height: 43,
+                  filterQuality: FilterQuality.medium,
                 ),
               ),
               const SizedBox(height: 25),

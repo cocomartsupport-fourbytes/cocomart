@@ -1,4 +1,4 @@
-﻿# Testing report
+# Testing report
 
 | Test ID | Module | Test Scenario | Expected Result | Actual Result | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -79,3 +79,11 @@ Wrong/expired codes, resend invalidation, five attempts, SMTP failures, and cros
 ## Tailscale preparation — 2026-12-04
 
 The single-origin Web/API route passed a backend test; the local Waitress API/HBase endpoint and Web root returned HTTP 200. Tailscale Serve/HTTPS was enabled. Through `https://katrinabaculi.tail3c2206.ts.net` from the host, `/`, `/admin`, `/flutter_bootstrap.js`, and `/api/health/hbase` returned HTTP 200; anonymous `/api/admin/users` returned HTTP 401. No separate-device or mobile-data request was tested. See [REMOTE_ACCESS_IMPLEMENTATION_REPORT.md](REMOTE_ACCESS_IMPLEMENTATION_REPORT.md).
+
+## December 2026 extension
+
+Profile unit tests verify permitted fields, public privacy, and image validation. The baseline was 66 backend and 34 Flutter tests. Current suites pass 78 backend and 35 Flutter tests. Flutter analysis and Web/Android builds pass. No physical Android test is claimed.
+
+## Location mapping regression evidence
+
+`backend/test_locations.py` and the registration tests verify coordinates, sharing, ownership, active-record filters, and Haversine behavior with in-memory fictional points. The full backend suite passes 78 tests; the Flutter suite passes 35 widget/service tests and `flutter analyze` reports no issues. Physical GPS, browser permission, map tile delivery, and external directions need manual testing. See `LOCATION_MAPPING_TESTING_REPORT.md`.

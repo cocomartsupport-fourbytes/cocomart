@@ -78,10 +78,10 @@ void main() {
     await tester.ensureVisible(find.text('New to CocoMart? Create an account'));
     await tester.tap(find.text('New to CocoMart? Create an account'));
     await tester.pumpAndSettle();
-    final registrationPassword = find.byType(TextFormField).last;
+    final registrationPassword = find.byType(TextFormField).at(3);
     await tester.enterText(registrationPassword, 'new-password');
     expect(isObscured(registrationPassword), isTrue);
-    await tester.tap(find.byTooltip('Show password'));
+    await tester.tap(find.byTooltip('Show password').first);
     await tester.pump();
     expect(isObscured(registrationPassword), isFalse);
     expect(tester.widget<TextFormField>(registrationPassword).controller!.text, 'new-password');
@@ -361,7 +361,7 @@ class _FakeAdminAuth extends AuthService {
   Future<List<AccountSummary>> getPendingVerifications() async => const [];
 
   @override
-  Future<Map<String, dynamic>> request(String path, {Map<String, String>? body, bool authorized = false, String method = 'POST'}) async =>
+  Future<Map<String, dynamic>> request(String path, {Map<String, dynamic>? body, bool authorized = false, String method = 'POST'}) async =>
       path == '/api/admin/reports' ? {'reports': <Map<String, dynamic>>[]} :
       {'total_users': 1, 'total_listings': 0, 'listings_by_type': <String, dynamic>{}};
 
@@ -375,7 +375,7 @@ class _FailingAdminAuth extends _FakeAdminAuth {
   bool fail = true;
 
   @override
-  Future<Map<String, dynamic>> request(String path, {Map<String, String>? body,
+  Future<Map<String, dynamic>> request(String path, {Map<String, dynamic>? body,
     bool authorized = false, String method = 'POST'}) async {
     if (path == '/api/admin/listings' && fail) {
       throw const AuthException('This feature is unavailable on the connected server.', statusCode: 404);
@@ -401,7 +401,7 @@ class _FakeReviewAuth extends _FakeAdminAuth {
   }
 
   @override
-  Future<Map<String, dynamic>> request(String path, {Map<String, String>? body, bool authorized = false, String method = 'POST'}) async {
+  Future<Map<String, dynamic>> request(String path, {Map<String, dynamic>? body, bool authorized = false, String method = 'POST'}) async {
     if (path == '/api/admin/reports') {
       return {'reports': <Map<String, dynamic>>[
         {'id': 'abc', 'listing_title': 'Copra', 'category': 'misleading_price', 'description': 'The price is incorrect.', 'status': 'pending'},
@@ -419,7 +419,7 @@ class _FakeMarketAuth extends AuthService {
   }
 
   @override
-  Future<Map<String, dynamic>> request(String path, {Map<String, String>? body,
+  Future<Map<String, dynamic>> request(String path, {Map<String, dynamic>? body,
     bool authorized = false, String method = 'POST'}) async {
     final rows = <String, List<Map<String, dynamic>>>{
       'product': [

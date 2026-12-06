@@ -1,0 +1,12 @@
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: assets/icon/cocomart_coconut.png
+  adaptive_icon_background: "#0B5A3C"
+  adaptive_icon_foreground: assets/icon/cocomart_coconut.png
+  adaptive_icon_foreground_inset: 26
+  web:
+    generate: true
+    image_path: assets/icon/cocomart_coconut.png
+    background_color: "#0B5A3C"
+    theme_color: "#0B5A3C"

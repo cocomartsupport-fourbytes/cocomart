@@ -28,7 +28,9 @@ class AdminManagementTests(unittest.TestCase):
                 "email": self.farmer["email"], "status": "suspended",
                 "reason": "Repeated false listings"}, headers=self.headers(self.admin))
         self.assertEqual(changed.status_code, 200)
-        write.assert_called_once_with(self.farmer["email"], {"account_status": "suspended"})
+        self.assertEqual(write.call_args.args[0], self.farmer["email"])
+        self.assertEqual(write.call_args.args[1]["account_status"], "suspended")
+        self.assertTrue(write.call_args.args[1]["session_version"])
         self.assertEqual(audit.call_args.args[1:4], ("account_suspended", "user", self.farmer["email"]))
 
     def test_moderation_hides_listing_and_rejects_nonadmin(self):
@@ -155,7 +157,7 @@ class AdminManagementTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["hbase"], "operational")
         self.assertEqual(response.json["email"], "unknown")
-        self.assertEqual(get.call_count, 6)
+        self.assertEqual(get.call_count, 7)
 
     def test_user_detail_excludes_password_and_requires_admin(self):
         target = {**self.farmer, "password_hash": "private-hash", "email_verified": False,

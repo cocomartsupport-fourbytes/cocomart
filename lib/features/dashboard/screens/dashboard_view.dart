@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:copramart/core/theme/app_theme.dart';
 import 'package:copramart/core/theme/theme_controller.dart';
 import 'package:copramart/features/auth/services/auth_service.dart';
+import 'package:copramart/features/dashboard/widgets/notification_bell.dart';
 
 class DashboardView extends StatefulWidget {
   const DashboardView({super.key, required this.onLogout, this.auth, this.onOpenFarmers,
@@ -62,7 +63,7 @@ class _DashboardViewState extends State<DashboardView> {
       if (widget.role != 'hauler') _Action('Buyer demands', Icons.shopping_bag_outlined, widget.onOpenDemands),
       if (widget.role != 'hauler') _Action('Prices & earnings', Icons.bar_chart_rounded, widget.onOpenPrices),
       _Action(widget.role == 'hauler' ? 'My hauling services' : 'Compare hauling', Icons.local_shipping_outlined, widget.onOpenHauling),
-      if (widget.role != 'hauler') _Action('Locations & map', Icons.location_on_outlined, widget.onOpenLocations),
+      _Action('Explore Nearby', Icons.location_on_outlined, widget.onOpenLocations),
       _Action('My profile', Icons.person_outline, widget.onOpenProfile),
     ];
     final activeProducts = products.where((e) => e['status'] == 'available').toList();
@@ -73,7 +74,19 @@ class _DashboardViewState extends State<DashboardView> {
     return Scaffold(
       appBar: desktop ? null : AppBar(
         title: const Text('CocoMart', style: TextStyle(fontWeight: FontWeight.w800)),
-        actions: [IconButton(onPressed: toggleTheme, tooltip: 'Toggle light or dark theme', icon: const Icon(Icons.brightness_6_outlined)),
+        actions: [IconButton(onPressed: () async {
+            final query = await showDialog<String>(context: context, builder: (dialogContext) {
+              var text = '';
+              return AlertDialog(title: const Text('Search CocoMart'),
+                content: TextField(autofocus: true, onChanged: (value) => text = value,
+                  onSubmitted: (value) => Navigator.pop(dialogContext, value)),
+                actions: [TextButton(onPressed: () => Navigator.pop(dialogContext, text),
+                  child: const Text('Search'))]);
+            });
+            if (query != null && query.trim().isNotEmpty) widget.onSearch?.call(query.trim());
+          }, tooltip: 'Search', icon: const Icon(Icons.search)),
+          if (widget.auth != null) NotificationBell(auth: widget.auth!),
+          IconButton(onPressed: toggleTheme, tooltip: 'Toggle light or dark theme', icon: const Icon(Icons.brightness_6_outlined)),
           IconButton(onPressed: widget.onOpenProfile, tooltip: 'Profile', icon: const Icon(Icons.person_outline)),
           IconButton(onPressed: widget.onLogout, tooltip: 'Logout', icon: const Icon(Icons.logout))],
       ),
@@ -84,7 +97,7 @@ class _DashboardViewState extends State<DashboardView> {
             padding: EdgeInsets.symmetric(horizontal: desktop ? 30 : 16, vertical: desktop ? 24 : 18),
             child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1450), child: Column(
               crossAxisAlignment: CrossAxisAlignment.start, children: [
-                _Header(name: widget.name, role: widget.role, desktop: desktop,
+                _Header(name: widget.name, role: widget.role, desktop: desktop, auth: widget.auth,
                   onSearch: widget.onSearch, onProfile: widget.onOpenProfile),
                 if (widget.error != null) Padding(padding: const EdgeInsets.only(top: 14),
                   child: _Notice(widget.error!, Icons.error_outline)),
@@ -169,10 +182,11 @@ class _DashboardViewState extends State<DashboardView> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.name, required this.role, required this.desktop, this.onSearch, this.onProfile});
+  const _Header({required this.name, required this.role, required this.desktop, this.auth, this.onSearch, this.onProfile});
   final String? name;
   final String role;
   final bool desktop;
+  final AuthService? auth;
   final ValueChanged<String>? onSearch;
   final VoidCallback? onProfile;
   @override
@@ -195,6 +209,7 @@ class _Header extends StatelessWidget {
     ));
     if (!desktop) return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [title, const SizedBox(height: 16), search]);
     return Row(children: [Expanded(child: title), const SizedBox(width: 18), search,
+      if (auth != null) ...[const SizedBox(width: 8), NotificationBell(auth: auth!, desktop: true)],
       const SizedBox(width: 10), IconButton.filledTonal(onPressed: toggleTheme,
         tooltip: 'Toggle light or dark theme', icon: const Icon(Icons.brightness_6_outlined)),
       const SizedBox(width: 8), IconButton.filledTonal(onPressed: onProfile,

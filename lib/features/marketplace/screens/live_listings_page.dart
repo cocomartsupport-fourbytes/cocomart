@@ -20,6 +20,7 @@ class _LiveListingsPageState extends State<LiveListingsPage> {
   String query = '';
   late final TextEditingController searchController;
   String unit = 'all';
+  bool mineOnly = false;
 
   String get title => switch (widget.type) {
     'product' => 'Farmer marketplace',
@@ -68,22 +69,36 @@ class _LiveListingsPageState extends State<LiveListingsPage> {
       context: context,
       builder: (_) => _ListingEditor(auth: widget.auth, type: widget.type, current: current),
     );
-    if (changed == true) refresh();
+    if (changed == true) {
+      await refresh();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(current == null ? 'Listing posted.' : 'Listing changes saved.')));
+      }
+    }
   }
 
   Future<void> remove(Map<String, dynamic> item) async {
-    final yes = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
-      title: const Text('Remove listing?'),
-      content: Text('Remove ${item['title']} from the marketplace?'),
-      actions: [TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Remove'))],
+    final yes = await showDialog<bool>(context: context, builder: (dialog) => AlertDialog(
+      title: const Text('Are you sure you want to delete this listing?'),
+      content: Text('"${item['title']}" will be removed from CocoMart.'),
+      actions: [TextButton(onPressed: () => Navigator.pop(dialog, false),
+          child: const Text('No, keep it')),
+        FilledButton(onPressed: () => Navigator.pop(dialog, true),
+          child: const Text('Yes, delete'))],
     ));
-    if (yes != true) return;
+    if (yes != true) { return; }
     try {
       await widget.auth.request('/api/listings/${item['id']}', method: 'DELETE', authorized: true);
-      refresh();
+      await refresh();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Listing deleted.')));
+      }
     } on AuthException catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      }
     }
   }
 
@@ -129,7 +144,9 @@ class _LiveListingsPageState extends State<LiveListingsPage> {
   Widget build(BuildContext context) {
     final visible = listings.where((item) {
       final text = '${item['title']} ${item['location']} ${item['owner_name']}'.toLowerCase();
-      return text.contains(query.toLowerCase()) && (unit == 'all' || item['unit'] == unit);
+      return text.contains(query.toLowerCase()) &&
+          (unit == 'all' || item['unit'] == unit) &&
+          (!mineOnly || item['is_owner'] == true);
     }).toList();
     return Scaffold(
       appBar: AppBar(title: Text(title), actions: [IconButton(onPressed: refresh, tooltip: 'Refresh', icon: const Icon(Icons.refresh))]),
@@ -143,6 +160,10 @@ class _LiveListingsPageState extends State<LiveListingsPage> {
             icon: widget.type == 'product' ? Icons.storefront_outlined : widget.type == 'demand' ? Icons.shopping_bag_outlined : Icons.local_shipping_outlined),
           const SizedBox(height: 18),
           TextField(controller: searchController, onChanged: (value) => setState(() => query = value), decoration: const InputDecoration(prefixIcon: Icon(Icons.search), labelText: 'Search product, person, or location')),
+          if (canPost) Padding(padding: const EdgeInsets.only(top: 8),
+            child: Align(alignment: Alignment.centerLeft,
+              child: FilterChip(label: const Text('My listings'), selected: mineOnly,
+                onSelected: (value) => setState(() => mineOnly = value)))),
           if (widget.type != 'hauling') Padding(padding: const EdgeInsets.only(top: 12), child: SegmentedButton<String>(
             segments: const [ButtonSegment(value: 'all', label: Text('All units')), ButtonSegment(value: 'kg', label: Text('kg')), ButtonSegment(value: 'sack', label: Text('sack'))],
             selected: {unit}, onSelectionChanged: (value) => setState(() => unit = value.first))),
@@ -189,9 +210,15 @@ class _LiveListingsPageState extends State<LiveListingsPage> {
                   padding: const EdgeInsets.only(top: 8), child: Text('Contact: ${item['contact']}')),
                 const SizedBox(height: 4),
                 Align(alignment: Alignment.centerRight, child: Wrap(spacing: 4, children: [
+                  if (item['owner_profile_id'] is String && !AuthService.isOffline)
+                    TextButton.icon(onPressed: () => Navigator.of(context).pushNamed(
+                      '/public-profile', arguments: item['owner_profile_id']),
+                      icon: const Icon(Icons.person_outline), label: const Text('Profile')),
                   if (own) ...[
-                    TextButton(onPressed: () => edit(item), child: const Text('Edit')),
-                    TextButton(onPressed: () => remove(item), child: const Text('Remove')),
+                    TextButton.icon(onPressed: () => edit(item),
+                      icon: const Icon(Icons.edit_outlined), label: const Text('Edit')),
+                    TextButton.icon(onPressed: () => remove(item),
+                      icon: const Icon(Icons.delete_outline), label: const Text('Delete')),
                   ] else TextButton.icon(onPressed: () => report(item),
                     icon: const Icon(Icons.flag_outlined), label: const Text('Report')),
                 ])),

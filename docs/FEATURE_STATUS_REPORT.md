@@ -9,7 +9,7 @@
 | Hauling | Stored CRUD and negotiable rate | Not Implemented | Partially Implemented | API validation tested; browser flow untested | No booking |
 | Price comparison | Farmer asking price summary | Not Implemented | Partially Implemented | Widget test passed | Exact product and unit only; no sack conversion |
 | Earnings | Two opportunity estimate | Not Implemented | Partially Implemented | Source analysis passed; calculation UI not directly tested | Excludes production costs |
-| Mapping | Approximate pins and straight-line distance | Not Implemented | Partially Implemented | Coordinate and widget tests passed | Tiles require internet; no geolocation or routes |
+| Mapping | Approximate pins and straight-line distance | Not Implemented | Partially Implemented | Coordinate and widget tests passed | Foreground GPS added; tiles and real-device behavior need manual verification |
 | Verification | Text request, decision, badge | Not Implemented | Partially Implemented | API and admin dialog tests passed | No document review; text alone is weak evidence |
 | Reports | Listing complaint and decision | Not Implemented | Partially Implemented | API and dialog tests passed | No evidence upload |
 | Admin | Counts, account status, review queues | Partially Implemented | Partially Implemented | API and widget tests passed | No filters, exports, audit log |
@@ -60,3 +60,21 @@ The shared online Android and Web admin builds now use refreshed Flask processes
 ## Private Tailscale access — 2026-12-04
 
 Code and startup tooling for private HTTPS Web and Android access are implemented. A local Waitress service on port 5002 serves the built Web app and API, and Tailscale Serve proxies it over HTTPS. Host-side requests to the private URL passed; access from a second device or phone on mobile data remains untested. HBase stays in WSL behind Flask. See [TAILSCALE_REMOTE_ACCESS_SETUP_GUIDE.md](TAILSCALE_REMOTE_ACCESS_SETUP_GUIDE.md).
+
+## December 2026 extension
+
+Implemented in code: shared header notifications and bulk read, responsive private profile editing, sanitized public profiles, photo/cover upload, role-specific fields, and five-step registration with OTP. Physical Android and cross-device checks remain; registered email change and dependent location selectors remain unavailable. See the three new implementation reports.
+
+## Nearby discovery update
+
+Implemented in code: foreground device/browser location, manual map pin and coordinate search, owner-controlled marketplace location with private/approximate/exact visibility, nearby buyers/farmers/haulers from eligible HBase records, radius/category/area/verification filters, and directions links. Physical GPS, browser permission, and tile loading remain untested. See `GPS_LOCATION_IMPLEMENTATION_REPORT.md` and `NEARBY_MARKETPLACE_IMPLEMENTATION_REPORT.md`.
+
+Mapping UI follow-up (5 December 2026): Explore Nearby now has the desktop sidebar, compact green header, grouped filters, map-first phone layout, independently scrolling desktop results, manual search picker, Search This Area, recent/nearest sorting, improved cards, and actionable empty state. Read-only HBase counts show 3 active accounts but no shared pins or eligible active listings, so current zero results are expected. Backend privacy and authorization remain enforced. See `MAPPING_UI_UX_REDESIGN_REPORT.md`; physical device and browser acceptance remain pending.
+
+## Listing management and social sign-in — 6 December 2026
+
+Farmers, buyers, and haulers can post their role's listing, filter to **My listings**, edit and save their own listing, and delete it after a **No / Yes** confirmation. The API enforces owner permissions for edits and deletes. Automated backend and Flutter tests cover all three roles and cancellation before deletion. Listing photos are not part of the listing editor yet.
+
+Google and Facebook sign-in and same-email account linking are implemented for the shared online app. The server validates provider tokens and rejects automatic linking to an existing email account. Provider credentials are not configured, so the buttons are disabled in the default build and real provider sign-in is not yet tested. See [SOCIAL_SIGN_IN_SETUP_GUIDE.md](SOCIAL_SIGN_IN_SETUP_GUIDE.md).
+
+Follow-up (6 December 2026): First-time social users now receive a short-lived onboarding token, choose a public role, complete a profile, and accept the privacy notice. Non-authoritative or missing provider email requires CocoMart's OTP before HBase account creation. Social-only accounts have no generated password. Existing owners must confirm their CocoMart password to link or unlink a provider; administrators cannot use social login. Automated tests pass, but provider credentials and live Google/Meta sign-in remain unconfigured. The private `ts.net` domain still needs provider-dashboard validation.

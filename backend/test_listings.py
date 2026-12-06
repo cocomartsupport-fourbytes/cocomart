@@ -48,6 +48,44 @@ class ListingApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         delete.assert_called_once()
 
+    def test_buyer_and_hauler_can_edit_and_delete_only_own_listings(self):
+        scenarios = [
+            ({"name": "Buyer", "email": "buyer@example.com", "role": "buyer"},
+             "demand", {"title": "Need copra", "quantity": "20", "unit": "kg",
+                        "location": "Barangay A", "status": "open"}),
+            ({"name": "Hauler", "email": "hauler@example.com", "role": "hauler"},
+             "hauling", {"title": "Small truck", "capacity": "500",
+                         "rate_basis": "trip", "rate": "200", "location": "Barangay A",
+                         "status": "available"}),
+        ]
+        for user, kind, body in scenarios:
+            with self.subTest(kind=kind):
+                item = {"id": "b" * 32, "type": kind, "owner_email": user["email"],
+                        "owner_name": user["name"], **body}
+                updated = {**body, "title": "Updated listing"}
+                with patch("app.read_user", return_value=user), \
+                        patch("app.read_listing", return_value=item.copy()), \
+                        patch("app.write_listing") as write:
+                    response = self.client.patch("/api/listings/" + item["id"],
+                                                 json=updated, headers=self.headers(user))
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(write.call_args.args[0]["title"], "Updated listing")
+                with patch("app.read_user", return_value=self.farmer), \
+                        patch("app.read_listing", return_value=item), \
+                        patch("app.requests.delete") as delete:
+                    denied = self.client.delete("/api/listings/" + item["id"],
+                                                headers=self.headers(self.farmer))
+                self.assertEqual(denied.status_code, 403)
+                delete.assert_not_called()
+                with patch("app.read_user", return_value=user), \
+                        patch("app.read_listing", return_value=item), \
+                        patch("app.requests.delete") as delete:
+                    delete.return_value.raise_for_status.return_value = None
+                    response = self.client.delete("/api/listings/" + item["id"],
+                                                  headers=self.headers(user))
+                self.assertEqual(response.status_code, 200)
+                delete.assert_called_once()
+
     def test_browse_hides_other_users_email(self):
         item = {"id": "abc", "type": "product", "owner_email": self.farmer["email"], "owner_name": "Ana"}
         with patch("app.read_user", return_value=self.buyer), patch("app.list_listings", return_value=[item]), patch("app.list_users", return_value=[]):

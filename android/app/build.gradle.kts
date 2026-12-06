@@ -9,6 +9,10 @@ android {
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
+    buildFeatures {
+        resValues = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -17,6 +21,11 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.example.copramart"
+        val facebookAppId = System.getenv("FACEBOOK_APP_ID") ?: "0"
+        resValue("string", "facebook_app_id", facebookAppId)
+        resValue("string", "facebook_client_token",
+            System.getenv("FACEBOOK_CLIENT_TOKEN") ?: "0")
+        resValue("string", "fb_login_protocol_scheme", "fb$facebookAppId")
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

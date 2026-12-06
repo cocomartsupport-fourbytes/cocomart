@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:copramart/features/auth/services/auth_service.dart';
 import 'package:copramart/features/auth/widgets/auth_components.dart';
 import 'package:copramart/features/auth/utils/auth_validation.dart';
+import 'package:copramart/features/auth/widgets/social_auth_options.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key, required this.auth});
@@ -78,6 +79,12 @@ class _LoginPageState extends State<LoginPage> {
           if (error != null) AuthError(message: error!),
           const SizedBox(height: 16),
           AuthButton(label: 'Sign in', loading: loading, onPressed: submit),
+          SocialAuthOptions(auth: widget.auth, onSignedIn: () {
+            if (!mounted) return;
+            Navigator.of(context).pushNamedAndRemoveUntil(
+              widget.auth.currentUser?.role == 'admin' ? '/admin' : '/home',
+              (_) => false);
+          }),
           const SizedBox(height: 24),
           TextButton(
             onPressed: loading
@@ -87,6 +94,10 @@ class _LoginPageState extends State<LoginPage> {
               'New to CocoMart? Create an account',
               style: TextStyle(color: Theme.of(context).colorScheme.primary),
             ),
+          ),
+          if (!AuthService.isOffline) TextButton(
+            onPressed: loading ? null : () => Navigator.pushNamed(context, '/forgot-password'),
+            child: const Text('Forgot password?'),
           ),
           if (AuthService.isOffline) FutureBuilder<bool>(
             future: widget.auth.canSetupOfflineAdmin(),

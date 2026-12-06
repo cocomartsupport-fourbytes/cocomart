@@ -55,7 +55,11 @@ Install Tailscale on the laptop, sign in to the authorized tailnet, and open `ht
 - 502 or connection refused: run `check_cocomart_status.ps1`; restart the Waitress service if port 5002 is down.
 - API/HBase unavailable: check `wsl.exe -d Ubuntu -- jps -l` and `wsl.exe -d Ubuntu -- curl http://127.0.0.1:8080/version`; verify the current WSL address matches `HBASE_REST_URL` in the ignored `.env`.
 - Phone cannot open the private URL: confirm the phone is signed in to the same tailnet and Tailscale VPN is connected. Confirm the host computer, HBase, and Waitress are running. An APK alone cannot start the host database.
-- Browser mixed-content error: rebuild Web without a hardcoded `http://` API address. The built Web app uses its HTTPS page origin; the debug Flutter Web dev server must use `--dart-define=API_BASE_URL=http://localhost:5000` for local development.
+- Browser mixed-content error: rebuild Web with the private HTTPS API address. The built Web app uses its HTTPS page origin; a local Flutter Web dev server defaults to the local API on port 5002, or you can use the **CocoMart Web (local API)** VS Code launch option.
 - Email code not arriving: check backend SMTP settings and logs; the code is sent by Flask, not by the phone. Registration does not create an account until the code is redeemed.
 
 The phone's offline SQLite mode is a separate optional build with separate fresh data; this guide uses shared online HBase mode.
+
+## Profile image access
+
+The Flutter client uses its configured HTTPS API base for profile images. Keep Tailscale Serve pointed to the updated Flask server and restart that server after deploying this change. The phone must connect to the tailnet for both API records and images. Uploaded images are in `backend/.uploads/profiles`; include them with HBase snapshots when backing up.

@@ -16,6 +16,7 @@ class PasswordChangeTests(unittest.TestCase):
         self.patches = [
             patch("app.read_user", side_effect=lambda email: self.user if email == self.user["email"] else None),
             patch("app.write_account_fields", side_effect=self.user_update),
+            patch("app.write_audit"),
         ]
         for item in self.patches:
             item.start()

@@ -82,6 +82,27 @@ class RegistrationEmailTests(unittest.TestCase):
                          "registration_pending")
         self.assertEqual(self.verify(self.sent[0]).status_code, 201)
 
+    def test_role_profile_is_saved_only_after_email_verification(self):
+        cases = [("farmer", "farm_name", "Green Grove", "farm"),
+                 ("buyer", "business_name", "Town Trading", "coprahan"),
+                 ("hauler", "service_name", "Local Hauling", "service_base")]
+        for role, field, value, location_type in cases:
+            email = f"{role}@example.com"
+            response = self.client.post("/api/register", json={
+                "name": "Temporary Name", "email": email,
+                "password": "StrongPassword123!", "role": role,
+                "profile": {"first_name": "Ava", "last_name": "Cruz",
+                            "province": "Quezon", field: value},
+                "location": {"latitude": "13.123456", "longitude": "121.987654",
+                             "type": location_type, "visibility": "private"}})
+            self.assertEqual(response.status_code, 202)
+            self.assertNotIn(email, self.users)
+            self.assertEqual(self.verify(self.sent[-1], email).status_code, 201)
+            self.assertEqual(self.users[email]["name"], "Ava Cruz")
+            self.assertEqual(self.users[email]["profile"][field], value)
+            self.assertEqual(self.users[email]["profile"]["province"], "Quezon")
+            self.assertEqual(self.users[email]["profile"]["location_visibility"], "private")
+
 
 if __name__ == "__main__":
     unittest.main()

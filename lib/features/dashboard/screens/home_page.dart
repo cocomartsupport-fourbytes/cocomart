@@ -54,9 +54,10 @@ class _HomePageState extends State<HomePage> {
     onOpenHauling: () => Navigator.of(context).pushNamed('/hauling'),
     onOpenLocations: () => Navigator.of(context).pushNamed('/locations'),
     onOpenProfile: () => Navigator.of(context).pushNamed('/profile'),
-    onLogout: () {
-      widget.auth.logout();
-      Navigator.of(context).pushNamedAndRemoveUntil('/login', (_) => false);
+    onLogout: () async {
+      await widget.auth.logoutRemote();
+      if (!mounted) return;
+      Navigator.of(this.context).pushNamedAndRemoveUntil('/login', (_) => false);
     },
   );
 }
